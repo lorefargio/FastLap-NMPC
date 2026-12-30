@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 plot_mpc_timing.py
-Plots per-iteration execution timing analysis for etdv_mpc from mpc_timing.csv:
+Plots per-iteration execution timing analysis for min_laptime_mpc from mpc_timing.csv:
 1. Total loop time vs 100 Hz (10 ms) control budget deadline.
 2. acados RTI solver latency: Linearization (prep) vs QP solve (feedback).
 3. Sub-millisecond stage breakdown: projection, horizon updates, actuator publishing.
@@ -33,7 +33,7 @@ def main():
         return
 
     fig, axes = plt.subplots(2, 2, figsize=(14, 10))
-    fig.suptitle(f"ETDV NMPC Execution Latency Benchmark ({len(df)} Iterations)", fontsize=16)
+    fig.suptitle(f"ETDV MPCC Execution Latency Benchmark ({len(df)} Iterations)", fontsize=16)
 
     # 1. Total Loop Time vs Control Budget
     ax = axes[0, 0]
@@ -91,7 +91,7 @@ def main():
     print(f"✓ Saved timing analysis plot to: {args.output}")
 
     # Print summary statistics
-    print("\n=== ETDV NMPC Timing Summary ===")
+    print("\n=== ETDV MPCC Timing Summary ===")
     print(f"Total Iterations: {len(df)}")
     print(f"Control Rate:     100 Hz (10.0 ms budget)")
     print(f"Loop Latency:     Mean = {df['total_loop_ms'].mean():.3f} ms | Min = {df['total_loop_ms'].min():.3f} ms | Max = {df['total_loop_ms'].max():.3f} ms | P99 = {np.percentile(df['total_loop_ms'], 99):.3f} ms")

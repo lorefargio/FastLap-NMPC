@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 analyze_run.py
-FastLap NMPC Diagnostic & Rational Parameter Advisory Engine
+FastLap MPCC Diagnostic & Rational Parameter Advisory Engine
 
 Analyzes single-run telemetry (mpc_telemetry.csv, mpc_timing.csv),
 computes comprehensive physics, control, and computational metrics,
@@ -13,6 +13,7 @@ identifies performance bottlenecks along the track, and outputs:
 """
 
 import os
+import re
 import sys
 import argparse
 import numpy as np
@@ -92,12 +93,7 @@ def load_pacsim_report(log_dir: str):
     """
     import glob
     import yaml
-    report_files = glob.glob(os.path.join(log_dir, "report-*.yaml"))
-    if not report_files:
-        # Check /tmp as fallback if launch file was not updated
-        report_files = glob.glob("/tmp/report-*.yaml")
-        if report_files:
-            report_files = sorted(report_files, key=os.path.getmtime, reverse=True)
+    report_files = sorted(glob.glob(os.path.join(log_dir, "report-*.yaml")), reverse=True)  # Newest first
     if not report_files:
         return None
 
@@ -160,7 +156,7 @@ def compute_metrics(df: pd.DataFrame, df_timing: pd.DataFrame, laps: list, log_d
     v = df["v"].values
     v_mean = np.mean(v)
     v_max = np.max(v)
-    speed_deficit = np.mean(df["delta_v"].values) if "delta_v" in df.columns else np.mean(df["v_target"] - df["v"])
+    speed_deficit = np.mean(df["v_end_max"] - df["pred_v_end"])
 
     # Tracking Accuracy
     ey = df["e_y"].values
@@ -272,65 +268,33 @@ def compute_metrics(df: pd.DataFrame, df_timing: pd.DataFrame, laps: list, log_d
     }
 
 
+def current_value(name: str) -> str:
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config", "mpc_params.yaml")
+    match = re.search(rf"^\s+{name}:\s*([-\d.]+)", open(path).read(), re.M)
+    return match.group(1) if match else "?"
+
+
 def generate_recommendations(m: dict, df: pd.DataFrame) -> list:
-    """Rational Advisory Engine: evaluates bottlenecks and produces actionable parameter advice."""
+    """Hints on what to look at first. They give a direction, not a value: see docs/PARAMETERS.md."""
     recommendations = []
 
-    # 1. Grip Headroom Analysis (Opportunity to increase speed)
-    if m["mean_corner_grip"] < 78.0 and m["min_clearance"] > 0.45 and m["cone_strikes"] == 0:
-        recommendations.append({
-            "parameter": "speed_scale",
-            "current": "0.90",
-            "suggested": f"{0.90 + 0.03:.2f}",
-            "priority": "HIGH",
-            "finding": f"Tire grip in corners is under-utilized (Mean corner grip: {m['mean_corner_grip']:.1f}%, Min clearance: {m['min_clearance']:.2f} m).",
-            "rationale": "The vehicle has ample grip reserve and comfortable cone margin. Increasing speed_scale will raise cornering velocities without hitting track boundaries."
-        })
+    def add(parameter, direction, priority, finding, rationale):
+        recommendations.append({"parameter": parameter, "current": current_value(parameter), "suggested": direction,
+                                "priority": priority, "finding": finding, "rationale": rationale})
 
-    # 2. Braking Point & Corner Entry Stability
-    ey_in_braking = df.loc[df["a_lon"] < -2.0, "e_y"].abs() if "a_lon" in df.columns else pd.Series([0.0])
-    if not ey_in_braking.empty and ey_in_braking.max() > 0.35:
-        recommendations.append({
-            "parameter": "a_brake",
-            "current": "4.6",
-            "suggested": "4.2",
-            "priority": "HIGH",
-            "finding": f"High lateral error during heavy deceleration zones (Max |ey| in braking = {ey_in_braking.max():.2f} m).",
-            "rationale": "Deceleration is initiating slightly late before corner entry, inducing lateral drift at turn-in. Decreasing a_brake triggers anticipated braking earlier along the straight."
-        })
-
-    # 3. Steering Jerk & Actuator Smoothness
-    if m["jerk_steer_rms"] > 1.5:
-        recommendations.append({
-            "parameter": "r_vdelta (OCP weight) / corner_exit_steer_derate",
-            "current": "2.50 / 0.75",
-            "suggested": "3.50 / 0.85",
-            "priority": "MEDIUM",
-            "finding": f"Elevated steering jerk detected (RMS: {m['jerk_steer_rms']:.2f} rad/s²).",
-            "rationale": "Steering wheel chatter observed during high-speed transitions. Increasing the steering rate penalty r_vdelta in generate_c_code.py dampens high-frequency hunting."
-        })
-
-    # 4. Straightaway Top Speed Headroom
-    if m["v_max"] < 24.5 and m["speed_deficit"] > 1.2:
-        recommendations.append({
-            "parameter": "max_accel_slew_rate",
-            "current": "6.0",
-            "suggested": "8.0",
-            "priority": "MEDIUM",
-            "finding": f"Straightaway speed plateaued at {m['v_max']:.1f} m/s with speed deficit of {m['speed_deficit']:.1f} m/s.",
-            "rationale": "Acceleration ramp is constrained by throttle slew limiting. Increasing max_accel_slew_rate allows faster torque build-up upon entering long straights."
-        })
-
-    # 5. Model Prediction Consistency
-    if m["pred_error_ey_rmse"] > 0.08:
-        recommendations.append({
-            "parameter": "understeer_gradient",
-            "current": "0.0012",
-            "suggested": "0.0015",
-            "priority": "LOW",
-            "finding": f"Model 1-step prediction discrepancy (RMSE: {m['pred_error_ey_rmse']:.3f} m).",
-            "rationale": "Discrepancy between the kinematic bicycle model and simulation dynamics. Calibrating understeer_gradient compensates for tire lateral compliance at higher lateral g."
-        })
+    if m["pred_error_ey_rmse"] > 0.01:
+        add("slip_per_lat_accel", "identify", "HIGH",
+            f"The prediction one control period ahead is off by {m['pred_error_ey_rmse']:.3f} m (RMS).",
+            "The model does not match the car. Run scripts/identify_model.py before touching any weight.")
+    if m["min_clearance"] < 0.75 and m["cone_strikes"] == 0:
+        add("safety_margin", "higher", "MEDIUM", f"Least distance from the centre of gravity to the cone line: {m['min_clearance']:.2f} m.",
+            "Half of the car is 0.60 m wide, plus the cone.")
+    if m["mean_corner_grip"] < 78.0 and m["min_clearance"] > 0.90 and m["cone_strikes"] == 0:
+        add("mu_lat", "higher", "MEDIUM", f"Corners use {m['mean_corner_grip']:.0f}% of the allowed grip on average.",
+            "Only if dev.sh robust stays at 0 cones afterwards.")
+    if m["jerk_steer_rms"] > 3.0:
+        add("w_steering_rate", "higher", "LOW", f"Steering wheel rate {m['jerk_steer_rms']:.2f} rad/s (RMS).",
+            "The steering is nervous.")
 
     if not recommendations:
         recommendations.append({
@@ -348,7 +312,7 @@ def generate_recommendations(m: dict, df: pd.DataFrame) -> list:
 def plot_dashboard(df: pd.DataFrame, df_timing: pd.DataFrame, m: dict, output_path: str):
     """Generates an 8-panel high-resolution diagnostic figure."""
     fig = plt.figure(figsize=(20, 14))
-    fig.suptitle(f"FastLap NMPC Diagnostic & Telemetry Analysis | Mean Speed: {m['v_mean']:.1f} m/s | RMSE: {m['ey_rmse']:.2f} m", fontsize=18, fontweight="bold")
+    fig.suptitle(f"FastLap MPCC Diagnostic & Telemetry Analysis | Mean Speed: {m['v_mean']:.1f} m/s | RMSE: {m['ey_rmse']:.2f} m", fontsize=18, fontweight="bold")
     gs = GridSpec(4, 2, figure=fig, hspace=0.35, wspace=0.25)
 
     s = df["s_lap"].values if "s_lap" in df.columns else df["s"].values
@@ -367,8 +331,8 @@ def plot_dashboard(df: pd.DataFrame, df_timing: pd.DataFrame, m: dict, output_pa
     # Panel 2: Speed Profile vs Target with Curvature
     ax2 = fig.add_subplot(gs[0, 1])
     ax2.plot(s, df["v"], label="v actual", color="royalblue", linewidth=1.5)
-    if "v_target" in df.columns:
-        ax2.plot(s, df["v_target"], label="v target", color="darkorange", linestyle="--", linewidth=1.2)
+    if "v_end_max" in df.columns:
+        ax2.plot(s, df["v_end_max"], label="limit at the end of the horizon", color="darkorange", linestyle="--", linewidth=1.2)
     ax2.set_title(f"Speed Profile (Max: {m['v_max']:.1f} m/s, Deficit: {m['speed_deficit']:.1f} m/s)")
     ax2.set_xlabel("Track Distance s [m]")
     ax2.set_ylabel("Speed [m/s]")
@@ -429,9 +393,7 @@ def plot_dashboard(df: pd.DataFrame, df_timing: pd.DataFrame, m: dict, output_pa
     # Panel 7: Longitudinal Acceleration & Torque
     ax7 = fig.add_subplot(gs[3, 0])
     ax7.plot(s, df["a_lon"] if "a_lon" in df.columns else df["a_cmd"], label="Commanded a [m/s²]", color="navy", linewidth=1.2)
-    if "a_eff_max" in df.columns:
-        ax7.plot(s, df["a_eff_max"], label="Traction Gating Ceiling", color="crimson", linestyle=":", linewidth=1.2)
-    ax7.set_title("Longitudinal Actuation & Traction Gating")
+    ax7.set_title("Longitudinal Actuation")
     ax7.set_xlabel("Track Distance s [m]")
     ax7.set_ylabel("Acceleration [m/s²]")
     ax7.grid(True, alpha=0.3)
@@ -460,7 +422,7 @@ def plot_dashboard(df: pd.DataFrame, df_timing: pd.DataFrame, m: dict, output_pa
 def export_markdown_report(m: dict, recs: list, output_path: str):
     """Generates a structured, publication-grade Markdown report."""
     md = []
-    md.append("# FastLap NMPC Diagnostic & Rational Optimization Report\n")
+    md.append("# FastLap MPCC Diagnostic & Rational Optimization Report\n")
     md.append(f"**Generated automatically from simulation telemetry**\n")
 
     # Lap times table
@@ -532,7 +494,7 @@ def export_markdown_report(m: dict, recs: list, output_path: str):
 def print_terminal_summary(m: dict, recs: list):
     """Prints a clean, colorized terminal scorecard."""
     print("\n" + "=" * 70)
-    print("           FASTLAP NMPC: DIAGNOSTIC PERFORMANCE SCORECARD          ")
+    print("           FASTLAP MPCC: DIAGNOSTIC PERFORMANCE SCORECARD          ")
     print("=" * 70)
     if m["lap_times"]:
         for lap_idx, lap_time in m["lap_times"]:
@@ -554,7 +516,7 @@ def print_terminal_summary(m: dict, recs: list):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="FastLap NMPC Telemetry Diagnostic & Advisory Engine")
+    parser = argparse.ArgumentParser(description="FastLap MPCC Telemetry Diagnostic & Advisory Engine")
     parser.add_argument("--log-dir", type=str, default="MPC_logs", help="Directory containing CSV log files")
     parser.add_argument("--output-dir", type=str, default="", help="Directory for output report and plots")
     args = parser.parse_args()

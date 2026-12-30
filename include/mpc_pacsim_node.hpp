@@ -14,10 +14,14 @@
 #include "pacsim/msg/wheels.hpp"
 #include "pacsim/msg/track.hpp"
 
+#include "min_laptime_msgs/msg/drive_command.hpp"
+#include "min_laptime_msgs/msg/track_estimate.hpp"
+#include <nav_msgs/msg/odometry.hpp>
+#include <std_msgs/msg/header.hpp>
+
 // Internal Modules
-#include "frenet_track.hpp"
-#include "acados_mpc_solver.hpp"
-#include "speed_governor.hpp"
+#include "mpc_controller.hpp"
+#include "mpc_logger.hpp"
 #include "utils.hpp"
 
 #include <memory>
@@ -35,19 +39,24 @@ private:
     // Callbacks
     void centerlineCallback(const visualization_msgs::msg::MarkerArray::SharedPtr msg);
     void landmarksCallback(const pacsim::msg::Track::SharedPtr msg);
+    void trackCallback(const min_laptime_msgs::msg::TrackEstimate::SharedPtr msg);
+    void odometryCallback(const nav_msgs::msg::Odometry::SharedPtr msg);
+    void startControl(const std::string& source);
     void velocityCallback(const geometry_msgs::msg::TwistWithCovarianceStamped::SharedPtr msg);
     void controlLoop();
 
     // Helpers
-    std::tuple<double, double, double, double> publishControls(double steering_wheel_rad, double acceleration, double solve_time_us);
-    void publishZeroControls();
+    void publishCommand(const ControlCommand& cmd);
+    void updateLapTiming(const StepResult& step, double current_time);
+    void logStep(const StepResult& step, double current_time);
     void publishVisualizations(const std::vector<StateVector>& predicted_states, double current_s);
     void publishReferencePath();
     double declareAndGetDoubleParam(const std::string& name, double default_val);
 
     // ROS Publishers
     rclcpp::Publisher<pacsim::msg::StampedScalar>::SharedPtr steering_pub_;
-    rclcpp::Publisher<pacsim::msg::Wheels>::SharedPtr torques_pub_;
+    rclcpp::Publisher<pacsim::msg::Wheels>::SharedPtr torques_pub_;              // One of these two
+    rclcpp::Publisher<min_laptime_msgs::msg::DriveCommand>::SharedPtr drive_pub_;
     rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr pred_path_pub_;
     rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr pred_spheres_pub_;
     rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr ref_path_pub_;
@@ -56,6 +65,10 @@ private:
     // ROS Subscribers
     rclcpp::Subscription<visualization_msgs::msg::MarkerArray>::SharedPtr centerline_sub_;
     rclcpp::Subscription<pacsim::msg::Track>::SharedPtr landmarks_sub_;
+    rclcpp::Subscription<min_laptime_msgs::msg::TrackEstimate>::SharedPtr track_sub_;
+    rclcpp::Subscription<std_msgs::msg::Header>::SharedPtr cones_seen_sub_;
+    bool without_cones_ = false;
+    rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odometry_sub_;
     rclcpp::Subscription<geometry_msgs::msg::TwistWithCovarianceStamped>::SharedPtr velocity_sub_;
 
     // ROS Timer & Time
@@ -66,64 +79,27 @@ private:
     tf2_ros::Buffer tf_buffer_;
     tf2_ros::TransformListener tf_listener_;
 
-    // Core Controllers & Track
-    FrenetTrack track_;
-    AcadosMpcSolver solver_;
-    SpeedGovernor speed_governor_;
+    MpcController controller_;
     utils::MPCLogger logger_;
 
     // Vehicle State
-    double current_velocity_x_ = 0.0;
-    double current_velocity_y_ = 0.0;
-    double current_yaw_rate_ = 0.0;
-    double current_speed_ = 0.0;
-    double last_steering_angle_ = 0.0;
-    double last_mpc_steering_ = 0.0;
-    double last_acceleration_cmd_ = 0.0;
-    double last_s_ = 0.0;
-    double max_steer_rate_ = 5.0; // Max road wheel steering rate [rad/s]
-    double last_handwheel_cmd_ = 0.0;
+    VehicleState state_;
+    double pose_time_ = -1.0;
+    double velocity_time_ = -1.0;
 
-    // Node Parameters
-    double control_dt_ = 0.01;
-    double mpc_dt_ = 0.05;
-    double max_torque_ = 100.0;
-    double steering_ratio_ = 0.23;
-    double max_lateral_error_ = 3.0;
-    double default_track_width_ = 3.0;
-    double track_margin_ = 0.80;
-    double effective_mu_ = 1.0;
-    double max_accel_ = 4.8;
-    double min_accel_ = -8.0;
-    double speed_scale_ = 1.00;
-    double max_straight_speed_ = 25.0;
-    std::string speed_limits_csv_ = "";
-    std::string centerline_topic_ = "/pacsim/track/centerline_smoothed";
-
-    // Launch & Corner Exit Acceleration Governor
-    double low_speed_threshold_ = 6.0;
-    double high_speed_threshold_ = 12.0;
-    double standing_launch_accel_ = 4.8;
-    double low_speed_max_accel_ = 2.20;
-    double corner_exit_steer_derate_ = 0.55;
-    double max_accel_slew_rate_ = 9.0;
-    double max_decel_slew_rate_ = 25.0;
-    double a_brake_ = 5.0;
-    double understeer_gradient_ = 0.0008; // rad / (m/s^2) for tire slip angle compensation
+    std::string centerline_topic_;
+    std::string track_topic_;       // Planner output; empty: true track from PACSim
+    std::string odometry_topic_;    // State estimate; empty: true state from PACSim
 
     // Counters & Status Flags
     size_t control_loop_count_ = 0;
     bool velocity_received_ = false;
     bool track_received_ = false;
-    bool is_shutting_down_ = false;
+    bool stop_logged_ = false;
 
     // Diagnostic & Telemetry Framework State
     size_t current_lap_idx_ = 0;
     double last_s_raw_ = 0.0;
-    double prev_filtered_accel_ = 0.0;
-    double prev_steering_wheel_cmd_ = 0.0;
-    StateVector prev_predicted_x1_{0.0, 0.0, 0.0, 0.0, 0.0};
-    bool has_prev_prediction_ = false;
     std::vector<Eigen::Vector2d> cached_blue_cones_;
     std::vector<Eigen::Vector2d> cached_yellow_cones_;
 
@@ -137,9 +113,6 @@ private:
     // Timing & Performance Statistics
     double loop_time_sum_ms_ = 0.0;
     double max_loop_time_ms_ = 0.0;
-    double min_loop_time_ms_ = 1e6;
-    double solve_time_sum_ms_ = 0.0;
-    double max_solve_time_ms_ = 0.0;
     size_t overruns_count_ = 0;
 };
 

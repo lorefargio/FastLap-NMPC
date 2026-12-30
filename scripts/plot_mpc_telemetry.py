@@ -42,14 +42,14 @@ def main():
     mpc_state, mpc_ctrl = load_logs(args.mpc_dir, "mpc")
 
     fig, axes = plt.subplots(3, 2, figsize=(14, 10))
-    fig.suptitle("PACSim Controller Benchmark: PID Baseline vs NMPC", fontsize=16)
+    fig.suptitle("PACSim Controller Benchmark: PID Baseline vs MPCC", fontsize=16)
 
     # 1. Trajectory (X-Y)
     ax = axes[0, 0]
     if pid_state is not None:
         ax.plot(pid_state["x"], pid_state["y"], label="PID Baseline", color="gray", linestyle="--", alpha=0.8)
     if mpc_state is not None:
-        ax.plot(mpc_state["x"], mpc_state["y"], label="NMPC (Frenet)", color="blue", linewidth=1.5)
+        ax.plot(mpc_state["x"], mpc_state["y"], label="MPCC (Frenet)", color="blue", linewidth=1.5)
     ax.set_title("Global Track Trajectory (Apex Cutting)")
     ax.set_xlabel("X [m]")
     ax.set_ylabel("Y [m]")
@@ -62,7 +62,7 @@ def main():
     if pid_state is not None:
         ax.plot(pid_state["time"], pid_state["v"], label="PID Speed", color="gray", linestyle="--")
     if mpc_state is not None:
-        ax.plot(mpc_state["time"], mpc_state["v"], label="NMPC Speed", color="green", linewidth=1.5)
+        ax.plot(mpc_state["time"], mpc_state["v"], label="MPCC Speed", color="green", linewidth=1.5)
     ax.set_title("Vehicle Speed Profile v(t)")
     ax.set_xlabel("Time [s]")
     ax.set_ylabel("Speed [m/s]")
@@ -76,7 +76,7 @@ def main():
     elif pid_state is not None and "e_y" in pid_state:
         ax.plot(pid_state["time"], pid_state["e_y"], label="PID Lateral Error e_y", color="gray", linestyle="--")
     if mpc_state is not None:
-        ax.plot(mpc_state["time"], mpc_state["e_y"], label="NMPC Lateral Error e_y", color="crimson", linewidth=1.5)
+        ax.plot(mpc_state["time"], mpc_state["e_y"], label="MPCC Lateral Error e_y", color="crimson", linewidth=1.5)
     ax.axhline(1.5, color="black", linestyle=":", label="Track Boundary Limit (+1.5m)")
     ax.axhline(-1.5, color="black", linestyle=":", label="Track Boundary Limit (-1.5m)")
     ax.set_title("Lateral Deviation from Centerline")
@@ -90,7 +90,7 @@ def main():
     if pid_ctrl is not None and "steer_wheel" in pid_ctrl:
         ax.plot(pid_ctrl["time"], pid_ctrl["steer_wheel"], label="PID Steering Wheel", color="gray", linestyle="--")
     if mpc_ctrl is not None and "steer_wheel_rad" in mpc_ctrl:
-        ax.plot(mpc_ctrl["time"], mpc_ctrl["steer_wheel_rad"], label="NMPC Steering Wheel", color="purple", linewidth=1.5)
+        ax.plot(mpc_ctrl["time"], mpc_ctrl["steer_wheel_rad"], label="MPCC Steering Wheel", color="purple", linewidth=1.5)
     ax.set_title("Steering Wheel Actuation")
     ax.set_xlabel("Time [s]")
     ax.set_ylabel("Steering [rad]")
@@ -102,7 +102,7 @@ def main():
     if pid_ctrl is not None and "acc" in pid_ctrl:
         ax.plot(pid_ctrl["time"], pid_ctrl["acc"], label="PID Acc Command", color="gray", linestyle="--")
     if mpc_ctrl is not None and "a_cmd" in mpc_ctrl:
-        ax.plot(mpc_ctrl["time"], mpc_ctrl["a_cmd"], label="NMPC Acc Command [m/s^2]", color="orange", linewidth=1.5)
+        ax.plot(mpc_ctrl["time"], mpc_ctrl["a_cmd"], label="MPCC Acc Command [m/s^2]", color="orange", linewidth=1.5)
     ax.set_title("Longitudinal Acceleration Command")
     ax.set_xlabel("Time [s]")
     ax.set_ylabel("Accel [m/s^2]")

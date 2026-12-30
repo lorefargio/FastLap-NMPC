@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-FastLap NMPC - Smooth Geometric Centerline Generator (Anti-Snaking & Non-Cutting)
+FastLap MPCC - Smooth Geometric Centerline Generator (Anti-Snaking & Non-Cutting)
 =================================================================================
 Generates a smooth, continuous C² reference centerline directly from track cones
 without zig-zagging on straights/sweepers and without cutting curve apexes.
@@ -359,7 +359,7 @@ def create_dense_track_from_cones(input_path: str, output_path: str, target_ds: 
 
 
 def main():
-    parser = argparse.ArgumentParser(description="FastLap NMPC - Smooth Geometric Centerline Generator (Anti-Snaking & Non-Cutting)")
+    parser = argparse.ArgumentParser(description="FastLap MPCC - Smooth Geometric Centerline Generator (Anti-Snaking & Non-Cutting)")
     parser.add_argument("--track", type=str, default="FSE23_centerline.yaml",
                         help="Track file name (e.g. FSE23_centerline.yaml) or 'all' to process all valid tracks")
     parser.add_argument("--tracks-dir", type=str, default="",
@@ -400,7 +400,7 @@ def main():
     target_tracks = valid_tracks if args.track.lower() == "all" else [os.path.basename(args.track)]
 
     print("\n" + "=" * 80)
-    print("      FASTLAP NMPC: ANTI-SNAKING & NON-CUTTING SMOOTH CENTERLINE GENERATOR   ")
+    print("      FASTLAP MPCC: ANTI-SNAKING & NON-CUTTING SMOOTH CENTERLINE GENERATOR   ")
     print("=" * 80)
     print(f" Source Tracks Dir:    {tracks_dir}")
     print(f" Output Tracks Dir:    {output_dir}")

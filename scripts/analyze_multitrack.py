@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 analyze_multitrack.py
-Cross-Track Diagnostic & Overfitting Analysis Engine for FastLap NMPC.
+Cross-Track Diagnostic & Overfitting Analysis Engine for FastLap MPCC.
 
 Ingests test run results from 3 Formula Student circuits:
   - FSE23 (Formula Student Spain 2023 - Technical & hairpins)
@@ -35,9 +35,9 @@ from typing import Dict, Any, List, Optional, Tuple
 
 
 TRACK_METADATA = {
-    "FSE23": {"name": "FS Spain 2023", "length_m": 298.0, "color": "#1f77b4"},
-    "FSG21": {"name": "FS Germany 2021", "length_m": 380.0, "color": "#ff7f0e"},
-    "FSI24": {"name": "FS Italy 2024", "length_m": 390.0, "color": "#2ca02c"},
+    "FSE23": {"name": "FS Spain 2023", "length_m": 237.2, "color": "#1f77b4"},
+    "FSG21": {"name": "FS Germany 2021", "length_m": 216.5, "color": "#ff7f0e"},
+    "FSI24": {"name": "FS Italy 2024", "length_m": 377.5, "color": "#2ca02c"},
     "FSE24": {"name": "FS Spain 2024", "length_m": 340.0, "color": "#9467bd"},
 }
 
@@ -47,10 +47,6 @@ def load_pacsim_report(track_dir: str):
     import glob
     import yaml
     report_files = glob.glob(os.path.join(track_dir, "report-*.yaml"))
-    if not report_files:
-        report_files = glob.glob("/tmp/report-*.yaml")
-        if report_files:
-            report_files = sorted(report_files, key=os.path.getmtime, reverse=True)
     if not report_files:
         return None
     try:
@@ -576,7 +572,7 @@ def generate_cross_track_figure(tracks_data: Dict[str, pd.DataFrame],
     ax6.grid(True, linestyle=':', alpha=0.6)
     ax6.legend(loc='lower right', fontsize=8)
 
-    plt.suptitle('FastLap NMPC - Comprehensive Cross-Track Benchmark (FSE23 vs FSG21 vs FSE24)',
+    plt.suptitle('FastLap MPCC - Comprehensive Cross-Track Benchmark (FSE23 vs FSG21 vs FSE24)',
                  fontsize=14, fontweight='bold', y=0.98)
 
     plt.savefig(output_file, dpi=150, bbox_inches='tight')
@@ -591,7 +587,7 @@ def generate_markdown_report(metrics: Dict[str, Dict[str, Any]],
     track_order = [t for t in ["FSE23", "FSG21", "FSI24", "FSE24"] if t in metrics] + [t for t in metrics if t not in ["FSE23", "FSG21", "FSI24", "FSE24"]]
 
     md = []
-    md.append("# FastLap NMPC - Cross-Track Diagnostic & Overfitting Report\n")
+    md.append("# FastLap MPCC - Cross-Track Diagnostic & Overfitting Report\n")
     md.append(f"**Evaluation Mode**: Multi-Track 2-Lap Battery (Lap 1: Standing Start, Lap 2: Flying Lap)\n")
     md.append(f"**Circuits Evaluated**: {', '.join([f'`{t}`' for t in track_order])}\n\n")
 
@@ -650,7 +646,7 @@ def generate_markdown_report(metrics: Dict[str, Dict[str, Any]],
     if mean_grip < 60.0:
         recs.append(
             f"**Increase Grip Aggressiveness**: Mean friction circle utilization across tracks is conservative ({mean_grip:.1f}%). "
-            f"Increase `speed_scale` (e.g. 0.90 -> 0.94) and increase longitudinal acceleration limits `max_accel` (e.g. 3.5 -> 4.5 m/s²)."
+            f"Raise `mu_lat`, as long as `dev.sh robust` stays at 0 cones."
         )
 
     # 2. Tracking accuracy & cone margins
@@ -658,7 +654,7 @@ def generate_markdown_report(metrics: Dict[str, Dict[str, Any]],
     if worst_clearance < 0.30:
         recs.append(
             f"**Increase Safety Margins in Technical Corners**: Minimum cone clearance reached {worst_clearance:.2f} m. "
-            f"Increase lateral penalty `q_ey` (e.g. 200.0 -> 350.0) or increase safety buffer `track_margin` (e.g. 0.90 -> 1.05 m)."
+            f"Check the prediction error first, then raise `safety_margin`."
         )
 
     # 3. Launch control
@@ -666,7 +662,7 @@ def generate_markdown_report(metrics: Dict[str, Dict[str, Any]],
     if launch_deltas and np.mean(launch_deltas) > 4.5:
         recs.append(
             f"**Optimize Standing Launch Traction**: Average launch penalty is high ({np.mean(launch_deltas):.2f} s). "
-            f"Tune low-speed torque ramping and increase initial launch acceleration ceiling to minimize standing start lag."
+            f"The limits are `max_accel` and `mu_drive`: on the real car they depend on rear tyre grip."
         )
 
     # 4. Control smoothness
@@ -674,7 +670,7 @@ def generate_markdown_report(metrics: Dict[str, Dict[str, Any]],
     if mean_jerk > 8.0:
         recs.append(
             f"**Damp Steering Rate Jerk**: High steering jerk detected ({mean_jerk:.1f} rad/s²). "
-            f"Increase steering rate penalty `r_vdelta` (e.g. 50.0 -> 80.0) to eliminate oscillations in rapid transitions."
+            f"Check the model with `identify_model.py`, then raise `w_steering_rate`."
         )
 
     # 5. Solver latency
@@ -682,7 +678,7 @@ def generate_markdown_report(metrics: Dict[str, Dict[str, Any]],
     if max_solve > 8.0:
         recs.append(
             f"**Solver Overhead Alert**: Peak latency ({max_solve:.2f} ms) approaches 100 Hz deadline. "
-            f"Ensure `cost_value` calculation and SQP iterations remain bounded."
+            f"Measure again with one simulation at a time before drawing conclusions."
         )
 
     if not recs:
@@ -705,7 +701,7 @@ def print_terminal_scorecard(metrics: Dict[str, Dict[str, Any]], robustness: Dic
     track_order = [t for t in ["FSE23", "FSG21", "FSI24", "FSE24"] if t in metrics] + [t for t in metrics if t not in ["FSE23", "FSG21", "FSI24", "FSE24"]]
 
     print("\n" + "=" * 80)
-    print("🏆 FASTLAP NMPC: CROSS-TRACK MULTI-CIRCUIT SCORECARD")
+    print("🏆 FASTLAP MPCC: CROSS-TRACK MULTI-CIRCUIT SCORECARD")
     print("=" * 80)
     print(f"{'Metric':<28} | " + " | ".join([f"{t:^14}" for t in track_order]))
     print("-" * 80)
@@ -745,7 +741,7 @@ def print_terminal_scorecard(metrics: Dict[str, Dict[str, Any]], robustness: Dic
 
 
 def main():
-    parser = argparse.ArgumentParser(description="FastLap NMPC Cross-Track Diagnostic & Overfitting Analysis")
+    parser = argparse.ArgumentParser(description="FastLap MPCC Cross-Track Diagnostic & Overfitting Analysis")
     parser.add_argument("--test-dir", type=str, required=True,
                         help="Parent directory containing per-track test folders (e.g. test_results/run_xyz/)")
     parser.add_argument("--tracks", nargs="+", default=None,

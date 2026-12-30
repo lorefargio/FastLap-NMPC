@@ -6,6 +6,7 @@
 # ==============================================================================
 
 set -e
+REQ_SCRIPT="$(realpath "$0")"
 
 ACADOS_INSTALL_DIR=${1:-"/opt/acados"}
 VENV_DIR=${2:-"$HOME/.venv_mpc"}
@@ -34,6 +35,8 @@ else
 fi
 
 cd "${ACADOS_INSTALL_DIR}"
+# Same commit as .devcontainer/Dockerfile
+git checkout "${ACADOS_COMMIT:-5554d3bc81eed3707677350f19409201fcd2a418}"
 git submodule update --recursive --init
 
 # 3. Build acados C libraries with CMake
@@ -46,27 +49,8 @@ cmake -DACADOS_WITH_QPOASES=ON \
 make -j$(nproc)
 make install
 
-# 4. Download t_renderer (Tera code generator binary)
-echo "[4/5] Downloading t_renderer binary..."
-OS_TYPE=$(uname -s)
-ARCH_TYPE=$(uname -m)
-
-if [ "${OS_TYPE}" = "Linux" ]; then
-    if [ "${ARCH_TYPE}" = "aarch64" ] || [ "${ARCH_TYPE}" = "arm64" ]; then
-        T_RENDERER_URL="https://github.com/acados/tera_renderer/releases/download/v0.0.34/t_renderer-v0.0.34-linux"
-    else
-        T_RENDERER_URL="https://github.com/acados/tera_renderer/releases/download/v0.0.34/t_renderer-v0.0.34-linux"
-    fi
-elif [ "${OS_TYPE}" = "Darwin" ]; then
-    T_RENDERER_URL="https://github.com/acados/tera_renderer/releases/download/v0.0.34/t_renderer-v0.0.34-osx"
-fi
-
-mkdir -p "${ACADOS_INSTALL_DIR}/bin"
-if [ ! -f "${ACADOS_INSTALL_DIR}/bin/t_renderer" ]; then
-    echo "Downloading ${T_RENDERER_URL}..."
-    wget -O "${ACADOS_INSTALL_DIR}/bin/t_renderer" "${T_RENDERER_URL}"
-    chmod +x "${ACADOS_INSTALL_DIR}/bin/t_renderer"
-fi
+# 4. t_renderer: acados_template downloads the build for this architecture on first codegen
+echo "[4/5] t_renderer will be fetched by acados_template on first use."
 
 # 5. Set up Python Virtual Environment & acados_template
 echo "[5/5] Setting up Python virtual environment and acados_template..."
@@ -76,7 +60,7 @@ fi
 
 source "${VENV_DIR}/bin/activate"
 pip install --upgrade pip setuptools wheel
-pip install numpy scipy casadi matplotlib
+pip install -r "$(dirname "$REQ_SCRIPT")/../python_model/requirements.txt"
 
 # Install acados_template in editable mode
 pip install -e "${ACADOS_INSTALL_DIR}/interfaces/acados_template"

@@ -19,7 +19,16 @@ PID_logs/
 .DS_Store
 Thumbs.db
 
-AGENTS.md
 
+# acados output (scripts/dev.sh codegen)
 c_generated_code/
-skills/
+
+# Superseded by .claude/skills
+/skills/
+
+# Private SLAMs: patches, versions and parameters stay local
+external/
+config/*slam*.yaml
+
+# Figures of the documentation
+!docs/images/*.png

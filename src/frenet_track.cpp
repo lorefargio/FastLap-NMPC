@@ -37,10 +37,10 @@ void CubicSpline1D::build(const Eigen::VectorXd& x, const Eigen::VectorXd& y) {
     }
 
     Eigen::VectorXd l(n_), mu(n_), z(n_);
-    // Continuous curvature (parabolic runout) boundary conditions:
-    // Left boundary: c_0 = c_1
+    // Parabolic runout: c_0 = c_1 on the left, c_{n-1} = c_{n-2} on the right, so the
+    // curvature does not collapse to zero at the ends.
     l[0] = 1.0;
-    mu[0] = 1.0;
+    mu[0] = -1.0;
     z[0] = 0.0;
 
     for (int i = 1; i < m; ++i) {
@@ -49,7 +49,6 @@ void CubicSpline1D::build(const Eigen::VectorXd& x, const Eigen::VectorXd& y) {
         z[i] = (alpha[i] - h[i - 1] * z[i - 1]) / l[i];
     }
 
-    // Right boundary: c_{n-1} = c_{n-2} (eliminates artificial zero curvature collapse)
     c_[n_ - 1] = z[m - 1] / (1.0 + mu[m - 1]);
 
     for (int j = m - 1; j >= 0; --j) {
@@ -57,7 +56,6 @@ void CubicSpline1D::build(const Eigen::VectorXd& x, const Eigen::VectorXd& y) {
         b_[j] = (a_[j + 1] - a_[j]) / h[j] - h[j] * (c_[j + 1] + 2.0 * c_[j]) / 3.0;
         d_[j] = (c_[j + 1] - c_[j]) / (3.0 * h[j]);
     }
-    c_[0] = c_[1];
 }
 
 int CubicSpline1D::findSegment(double t) const {
@@ -131,6 +129,20 @@ std::vector<double> applyGaussianSmoothing(const std::vector<double>& vals, bool
 // FrenetTrack Implementation
 // ============================================================================
 
+bool FrenetTrack::isClosedPath(const std::vector<double>& x, const std::vector<double>& y) {
+    const size_t n = x.size();
+    if (n < 10 || y.size() != n) return false;
+    double length = 0.0;
+    for (size_t i = 1; i < n; ++i) length += std::hypot(x[i] - x[i - 1], y[i] - y[i - 1]);
+    const double spacing = length / (n - 1);
+    const double gap = std::hypot(x[0] - x[n - 1], y[0] - y[n - 1]);
+    if (gap > 3.0 * spacing) return false;
+    // The path must also leave the end in the direction it starts with
+    const double end = std::atan2(y[n - 1] - y[n - 3], x[n - 1] - x[n - 3]);
+    const double start = std::atan2(y[2] - y[0], x[2] - x[0]);
+    return std::abs(normalizeAngle(end - start)) < M_PI / 3.0;
+}
+
 bool FrenetTrack::build(const std::vector<double>& x_vals, 
                         const std::vector<double>& y_vals, 
                         bool is_closed, 
@@ -169,7 +181,8 @@ bool FrenetTrack::build(const std::vector<double>& x_vals,
     }
 
     nominal_half_width_ = default_track_width / 2.0;
-    has_local_widths_ = false;
+    width_left_.clear();
+    width_right_.clear();
 
     // Check if loop closure endpoint is already duplicate
     if (is_closed && clean_x.size() >= 4) {
@@ -252,7 +265,9 @@ bool FrenetTrack::build(const std::vector<double>& x_vals,
             spline_x_.build(s_pad, x_pad);
             spline_y_.build(s_pad, y_pad);
             is_initialized_ = true;
+            ++revision_;
             last_closest_idx_ = 0;
+            located_ = false;
             return true;
         } catch (const std::exception& e) {
             std::cerr << "[FrenetTrack] Exception building closed splines: " << e.what() << std::endl;
@@ -285,7 +300,9 @@ bool FrenetTrack::build(const std::vector<double>& x_vals,
             spline_x_.build(s_, x_);
             spline_y_.build(s_, y_);
             is_initialized_ = true;
+            ++revision_;
             last_closest_idx_ = 0;
+            located_ = false;
             return true;
         } catch (const std::exception& e) {
             std::cerr << "[FrenetTrack] Exception building open splines: " << e.what() << std::endl;
@@ -396,6 +413,7 @@ int FrenetTrack::findClosestSegment(double x, double y) const {
     int window = 40;
     if (is_closed_) {
         int n_int = static_cast<int>(n);
+        window = std::min(window, n_int / 2);
         int center = static_cast<int>(last_closest_idx_);
         for (int offset = -window; offset <= window; ++offset) {
             int i = (center + offset + n_int) % n_int;
@@ -418,8 +436,9 @@ int FrenetTrack::findClosestSegment(double x, double y) const {
         }
     }
 
-    // If local search found a poor match, fall back to global scan
-    if (min_dist_sq > 25.0) { // > 5 meters error
+    // Global scan on a new centerline, or if the local search found a poor match (> 5 m)
+    if (!located_ || min_dist_sq > 25.0) {
+        located_ = true;
         for (size_t i = 0; i < n; ++i) {
             double d2 = (x_[i] - x) * (x_[i] - x) + (y_[i] - y) * (y_[i] - y);
             if (d2 < min_dist_sq) {
@@ -539,114 +558,71 @@ std::tuple<double, double, double> FrenetTrack::frenetToCartesian(
     return {cart_x, cart_y, cart_psi};
 }
 
-double FrenetTrack::getLeftWidth(double s) const {
-    if (!has_local_widths_ || !is_initialized_) {
-        return nominal_half_width_;
-    }
+double FrenetTrack::wrap(double s) const {
     if (is_closed_ && track_length_ > 0.0) {
         s = std::fmod(s, track_length_);
-        if (s < 0.0) s += track_length_;
-    } else {
-        s = std::clamp(s, 0.0, track_length_);
+        return s < 0.0 ? s + track_length_ : s;
     }
-    return std::clamp(spline_wl_(s), 0.8, 3.5);
+    return std::clamp(s, 0.0, track_length_);
 }
 
-double FrenetTrack::getRightWidth(double s) const {
-    if (!has_local_widths_ || !is_initialized_) {
-        return nominal_half_width_;
+double FrenetTrack::widthAt(const std::vector<double>& table, double s) const {
+    if (table.empty()) return nominal_half_width_;
+    const double u = wrap(s) / width_ds_;
+    const size_t i = std::min(static_cast<size_t>(u), table.size() - 2);
+    const double f = std::clamp(u - static_cast<double>(i), 0.0, 1.0);
+    return (1.0 - f) * table[i] + f * table[i + 1];
+}
+
+double FrenetTrack::getLeftWidth(double s) const { return widthAt(width_left_, s); }
+double FrenetTrack::getRightWidth(double s) const { return widthAt(width_right_, s); }
+
+std::vector<double> FrenetTrack::measureWidth(const std::vector<Eigen::Vector2d>& cones, double side) const {
+    constexpr double kMaxWidth = 5.0;  // Farther intersections belong to another part of the track
+    const size_t n = static_cast<size_t>(std::ceil(track_length_ / 0.25)) + 1;
+    const double ds = track_length_ / static_cast<double>(n - 1);
+    const size_t segments = is_closed_ ? cones.size() : cones.size() - 1;
+    std::vector<double> width(n, -1.0);
+
+    for (size_t i = 0; i < n; ++i) {
+        auto [rx, ry, psi, kappa] = getReferencePoint(i * ds);
+        (void)kappa;
+        const Eigen::Vector2d ref(rx, ry), t(std::cos(psi), std::sin(psi));
+        const Eigen::Vector2d normal = side * Eigen::Vector2d(-t.y(), t.x());
+        // Where the normal crosses the line between two consecutive cones
+        for (size_t j = 0; j < segments; ++j) {
+            const Eigen::Vector2d a = cones[j] - ref, b = cones[(j + 1) % cones.size()] - ref;
+            const double sa = a.dot(t), sb = b.dot(t);
+            if (sa * sb > 0.0 || sa == sb) continue;
+            const double w = (a + (b - a) * (sa / (sa - sb))).dot(normal);
+            if (w > 0.0 && w < kMaxWidth && (width[i] < 0.0 || w < width[i])) width[i] = w;
+        }
     }
-    if (is_closed_ && track_length_ > 0.0) {
-        s = std::fmod(s, track_length_);
-        if (s < 0.0) s += track_length_;
-    } else {
-        s = std::clamp(s, 0.0, track_length_);
+
+    // Stations without a boundary take the value of the nearest measured one
+    std::vector<double> filled = width;
+    for (size_t i = 0; i < n; ++i) {
+        if (width[i] >= 0.0) continue;
+        filled[i] = nominal_half_width_;
+        for (size_t off = 1; off < n; ++off) {
+            const bool back = i >= off && width[i - off] >= 0.0;
+            const bool ahead = i + off < n && width[i + off] >= 0.0;
+            if (!back && !ahead) continue;
+            filled[i] = back && ahead ? std::min(width[i - off], width[i + off]) : back ? width[i - off] : width[i + off];
+            break;
+        }
     }
-    return std::clamp(spline_wr_(s), 0.8, 3.5);
+    return filled;
 }
 
 void FrenetTrack::setBoundaryCones(const std::vector<Eigen::Vector2d>& left_cones,
                                   const std::vector<Eigen::Vector2d>& right_cones)
 {
-    if (!is_initialized_ || track_length_ <= 1.0 || left_cones.size() < 3 || right_cones.size() < 3) {
-        return;
-    }
-
-    double ds_target = 0.5;
-    size_t num_intervals = static_cast<size_t>(std::ceil(track_length_ / ds_target));
-    if (num_intervals < 5) return;
-    size_t num_pts = num_intervals + 1;
-    double actual_ds = track_length_ / static_cast<double>(num_intervals);
-
-    Eigen::VectorXd s_samples(num_pts);
-    Eigen::VectorXd wl_samples(num_pts);
-    Eigen::VectorXd wr_samples(num_pts);
-
-    for (size_t i = 0; i < num_pts; ++i) {
-        double s_curr = (i == num_intervals) ? track_length_ : (i * actual_ds);
-        s_samples[i] = s_curr;
-        auto [rx, ry, rpsi, rkappa] = getReferencePoint(s_curr);
-        (void)rkappa;
-
-        // Normal pointing left (+ey)
-        double nx = -std::sin(rpsi);
-        double ny =  std::cos(rpsi);
-
-        // Find closest left cone
-        double min_dist_l = std::numeric_limits<double>::max();
-        for (const auto& cone : left_cones) {
-            double dx = cone.x() - rx;
-            double dy = cone.y() - ry;
-            double lat = dx * nx + dy * ny;
-            if (lat > -0.2) {
-                double d = std::hypot(dx, dy);
-                if (d < min_dist_l) {
-                    min_dist_l = d;
-                }
-            }
-        }
-        if (min_dist_l == std::numeric_limits<double>::max()) {
-            min_dist_l = nominal_half_width_;
-        }
-
-        // Find closest right cone
-        double min_dist_r = std::numeric_limits<double>::max();
-        for (const auto& cone : right_cones) {
-            double dx = cone.x() - rx;
-            double dy = cone.y() - ry;
-            double lat = dx * nx + dy * ny;
-            if (lat < 0.2) {
-                double d = std::hypot(dx, dy);
-                if (d < min_dist_r) {
-                    min_dist_r = d;
-                }
-            }
-        }
-        if (min_dist_r == std::numeric_limits<double>::max()) {
-            min_dist_r = nominal_half_width_;
-        }
-
-        wl_samples[i] = std::clamp(min_dist_l, 0.9, 3.5);
-        wr_samples[i] = std::clamp(min_dist_r, 0.9, 3.5);
-    }
-
-    if (is_closed_) {
-        double wl_avg = 0.5 * (wl_samples[0] + wl_samples[num_pts - 1]);
-        double wr_avg = 0.5 * (wr_samples[0] + wr_samples[num_pts - 1]);
-        wl_samples[0] = wl_avg;
-        wl_samples[num_pts - 1] = wl_avg;
-        wr_samples[0] = wr_avg;
-        wr_samples[num_pts - 1] = wr_avg;
-    }
-
-    try {
-        spline_wl_.build(s_samples, wl_samples);
-        spline_wr_.build(s_samples, wr_samples);
-        has_local_widths_ = true;
-    } catch (const std::exception& e) {
-        std::cerr << "[FrenetTrack] Warning: Failed to build boundary splines: " << e.what() << std::endl;
-        has_local_widths_ = false;
-    }
+    if (!is_initialized_ || left_cones.size() < 3 || right_cones.size() < 3) return;
+    width_left_ = measureWidth(left_cones, 1.0);
+    width_right_ = measureWidth(right_cones, -1.0);
+    width_ds_ = track_length_ / static_cast<double>(width_left_.size() - 1);
+    ++revision_;
 }
 
 } // namespace mpc

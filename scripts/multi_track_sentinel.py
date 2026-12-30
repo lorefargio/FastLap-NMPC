@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 multi_track_sentinel.py
-Universal Multi-Track Lap Sentinel for FastLap NMPC.
+Universal Multi-Track Lap Sentinel for FastLap MPCC.
 
 Accurately tracks 2 FULL LAPS across 3 Start/Finish Line Gate Crossings:
   - Starting Grid -> Start Line: Staging roll (~2-6 meters from spawn box).
@@ -65,7 +65,7 @@ def run_sentinel(log_dir: str, track_name: str, target_laps: int = 2,
     target_crossings = target_laps + 1  # 2 laps requires 3 gate passes
 
     print("=" * 70)
-    print(f"🏎️  FASTLAP NMPC UNIVERSAL LAP SENTINEL")
+    print(f"🏎️  FASTLAP MPCC UNIVERSAL LAP SENTINEL")
     print(f"   Track:            {track_name}")
     print(f"   Target Laps:      {target_laps} full laps ({target_crossings} line crossings)")
     print(f"   Lap 1:            Standing Start (Gate 1 -> Gate 2)")
@@ -278,7 +278,7 @@ def run_sentinel(log_dir: str, track_name: str, target_laps: int = 2,
 
     # Terminal Scorecard
     print("\n" + "=" * 70)
-    print(f"📋 FASTLAP NMPC MULTI-TRACK SENTINEL: {track_name}")
+    print(f"📋 FASTLAP MPCC MULTI-TRACK SENTINEL: {track_name}")
     print("=" * 70)
     print(f"  Status:                   {status}")
     print(f"  Gate Crossings:           {current_gate_crossings} / {target_crossings}")
@@ -297,7 +297,7 @@ def run_sentinel(log_dir: str, track_name: str, target_laps: int = 2,
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Universal Multi-Track Lap Sentinel for FastLap NMPC (3 Gate Passes)")
+    parser = argparse.ArgumentParser(description="Universal Multi-Track Lap Sentinel for FastLap MPCC (3 Gate Passes)")
     parser.add_argument("--log-dir", type=str, default="MPC_logs",
                         help="Directory where mpc_telemetry.csv is written")
     parser.add_argument("--track", type=str, default="FSE23",

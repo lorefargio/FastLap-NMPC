@@ -1,37 +1,88 @@
 mpc_controller:
   ros__parameters:
     use_sim_time: true
-    control_rate: 100.0          # Outer ROS 2 control loop frequency [Hz] (10.0 ms budget)
-    mpc_dt: 0.05                 # Prediction horizon stage discretization time step [s] (N=30 -> 1.5s preview)
-    max_torque_per_wheel: 100.0  # Max electric motor torque per wheel [Nm]
-    outer_steering_ratio: 0.23   # PACSim steering ratio (handwheel angle to road wheel angle)
-    max_lateral_error: 3.0       # Emergency stop safety trigger limit [m]
-    emergency_stop: false        # Manual software emergency stop flag
-    log_dir: "MPC_logs"          # Destination directory for CSV telemetry logs
+    control_rate: 100.0          # Control loop [Hz]
+    centerline_topic: "/pacsim/track/centerline_smoothed"
+    track_topic: ""              # "/planner/track": track from the planner instead of the true one
+    odometry_topic: ""           # State estimate (nav_msgs/Odometry, twist in the car frame) instead of the true one
+    actuators: false             # true: planned force to min_laptime_actuators (rear motors + hydraulic brake); false: four ideal torques
+    log_dir: "MPC_logs"          # CSV telemetry
+    emergency_stop: false        # Set at run time to request a controlled stop
 
-    # Track Geometry & Boundaries
-    centerline_topic: "/pacsim/track/centerline_smoothed"  # Smoothed reference spline trajectory topic
-    default_track_width: 3.0     # Nominal track corridor width [m]
-    track_margin: 0.80           # Safety clearance from cones [m] 
-    effective_mu: 1.0            # Nominal tire-road friction coefficient [-]
+    # Structure of the problem, read by python_model/generate_mpcc.py: run dev.sh build after a change
+    mpc_horizon: 40              # Stages
+    mpc_dt: 0.05                 # Stage time [s]
 
-    # Acceleration & Braking Bounds
-    max_accel: 4.8               # Maximum longitudinal drive acceleration [m/s^2]
-    min_accel: -8.0              # Maximum longitudinal service braking deceleration [m/s^2]
-    a_brake: 5.0                 # Anticipated deceleration for backward-pass preview speed profile [m/s^2]
-    stop_on_trajectory_complete: false # Automatically stop vehicle when reference path ends
+    # Vehicle (PACSim vehicleModel.yaml; to be identified on the real car)
+    vehicle_mass: 230.0          # [kg]
+    lf: 0.69                     # CG to front axle [m]
+    lr: 0.84                     # CG to rear axle [m]
+    wheel_radius: 0.254          # [m]
+    gear_ratio: 3.0              # Motor to wheel [-]
+    max_torque_per_wheel: 100.0  # At the motor [Nm]
+    outer_steering_ratio: 0.23   # Road wheel angle per steering wheel angle [-]
+    drag_area: 1.368             # Cd * A [m^2]
+    lift_area: 4.2               # Cl * A, downwards [m^2]
+    air_density: 1.29            # [kg/m^3]
+    rolling_resistance: 200.0    # [N]
+    outline_front: 1.65          # Outline of the car, from the CG [m]
+    outline_rear: 1.05
+    outline_half_width: 0.60
+    cone_radius: 0.114           # [m]
+    cg_height: 0.28              # [m] Assumed; PACSim has no load transfer
+    aero_front: 0.5              # Share of the downforce on the front axle [-]
 
-    # Speed Governor & Curvature Limits (Empirical Skidpad Data)
-    speed_scale: 1.00            # Full 100% empirical limit velocity curve
-    max_straight_speed: 25.0     # Top speed on straightaways [m/s] (configurable without solver stalls)
-    speed_limits_csv: ""         # Optional CSV path for custom limits (empty = use embedded lookup table)
+    # Actuator limits
+    max_steering_angle: 0.52     # Road wheel [rad]
+    max_steering_rate: 1.5       # Road wheel [rad/s]
+    max_accel: 4.8               # [m/s^2]
+    min_accel: -8.0              # [m/s^2]
+    max_jerk: 25.0               # [m/s^3]
 
-    # Launch Control & Traction Gating (Standing Launch + Hairpin Exit Stability)
-    low_speed_threshold: 6.0     # Speed [m/s] below which low-speed traction gating is active
-    high_speed_threshold: 12.0   # Speed [m/s] above which full acceleration is unlocked
-    standing_launch_accel: 4.8   # High acceleration permitted for standing start on straight lines [m/s^2]
-    low_speed_max_accel: 2.20    # Progressive acceleration baseline at low speed [m/s^2]
-    corner_exit_steer_derate: 0.55 # Proportional torque attenuation based on steering angle at corner exit [-]
-    max_accel_slew_rate: 9.0     # Maximum throttle rise slew rate [m/s^3] (rapid torque delivery on straights)
-    max_decel_slew_rate: 25.0    # Maximum braking onset slew rate [m/s^3] (rapid emergency braking response)
-    understeer_gradient: 0.0008  # Dynamic tire slip angle feedforward compensation [rad / (m/s^2)] (active |a_lat| > 2.5 m/s^2)
+    # Delay from command to effect: the state is propagated over it before solving
+    steering_delay: 0.05         # [s]
+    torque_delay: 0.02           # [s]
+
+    # Tyre behaviour in the prediction model, identified on PACSim traces (scripts/identify_model.py)
+    yaw_time_constant: 0.070     # First-order lag from steering to yaw rate [s]
+    slip_per_lat_accel: 0.0050   # Rear slip angle per lateral acceleration [rad/(m/s^2)]
+    understeer_gradient: 0.0005  # Yaw rate loss with speed: r = v tan(delta) / (L + K v^2) [s^2/m]
+    yaw_excess_filter: 0.05      # Lag of the estimate of the yaw rate that the steering does not explain: the rear slides [s]
+    yaw_excess_hold: 0.5         # How long the prediction believes it lasts [s]; 0 = ignored
+
+    # Usable grip: semi-axes of the friction ellipse, over the load with downforce
+    mu_lat: 1.05                 # PACSim's tyres peak at 1.6
+    mu_drive: 0.55               # Rear wheels only
+    mu_brake: 0.75               # PACSim has no longitudinal limit: this one is ours
+    # The same for the tyres of the rear axle, over its own load: braking unloads it, and past its limit the car spins
+    mu_rear_lat: 1.05
+    mu_rear_lon: 1.0             # What mu_drive already asks of the rear tyres
+
+    # Corridor and speed
+    safety_margin: 0.25          # Between the side of the car and the cones [m]
+    default_track_width: 3.0     # Until cones are received [m]
+    max_straight_speed: 25.0     # [m/s]
+    terminal_decel: 4.0          # Braking assumed beyond the horizon [m/s^2]
+    exploration_grip: 0.8        # Share of the usable grip until the lap is closed
+    exploration_speed: 15.0      # Speed limit until the lap is closed [m/s]
+
+    # Cost: reward per metre of progress, regularisation, price of violated constraints
+    w_progress: 1.0
+    w_lateral: 0.003
+    w_heading: 2.6
+    w_accel: 0.002
+    w_jerk: 0.006
+    w_steering_rate: 0.9
+    w_corridor: 900.0            # Per metre
+    w_grip: 50.0                 # Per unit of squared grip use
+    w_speed: 5.0                 # Per m/s over the limit at the end of the horizon
+
+    # Safety: each of these ends in a controlled stop, latched until the node restarts
+    max_lateral_error: 3.0       # Distance from the centerline [m]
+    state_timeout: 0.10          # Older pose or speed: brake, steering by the predicted state [s]
+    state_lost_timeout: 0.50     # Older than this the stop is final [s]
+    cones_timeout: 0.50          # No known cones in sight for longer: slow down until they are back [s]
+    max_solver_failures: 10      # Consecutive failures
+    emergency_decel: 6.0         # Deceleration of the stop [m/s^2]
+    stop_at_track_end: true      # Open tracks: brake before the last known point, go on if the track grows
+    track_end_timeout: 5.0       # Time standing there before the stop becomes final [s]

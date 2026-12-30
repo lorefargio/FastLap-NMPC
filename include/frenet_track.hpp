@@ -50,6 +50,9 @@ public:
                double default_track_width = 3.0,
                bool apply_smoothing = true);
 
+    /** Whether the points form a circuit: the ends meet and point the same way. */
+    static bool isClosedPath(const std::vector<double>& x, const std::vector<double>& y);
+
     /**
      * @brief Transforms global vehicle pose (x, y, psi) to Frenet frame.
      * @return std::tuple<double s, double e_y, double e_psi, double kappa>
@@ -79,12 +82,10 @@ public:
      * @brief Returns whether the track has been successfully initialized.
      */
     bool isReady() const { return is_initialized_; }
+    bool isClosed() const { return is_closed_; }
 
-    /**
-     * @brief Gets the nominal half-width for left and right boundaries [m].
-     */
-    double getLeftWidth() const { return nominal_half_width_; }
-    double getRightWidth() const { return nominal_half_width_; }
+    /** Changes every time the centerline or the corridor is rebuilt. */
+    int revision() const { return revision_; }
 
     /**
      * @brief Gets the local corridor half-width at arc-length s [m].
@@ -101,7 +102,8 @@ public:
     }
 
     /**
-     * @brief Incorporates track boundary cones to fit continuous local corridor half-widths.
+     * @brief Measures the local half-widths, perpendicular to the centerline, up to the lines
+     * joining consecutive cones. Cones must be ordered along the track.
      */
     void setBoundaryCones(const std::vector<Eigen::Vector2d>& left_cones,
                           const std::vector<Eigen::Vector2d>& right_cones);
@@ -121,18 +123,22 @@ private:
 
     CubicSpline1D spline_x_;
     CubicSpline1D spline_y_;
-    CubicSpline1D spline_wl_;
-    CubicSpline1D spline_wr_;
+    std::vector<double> width_left_, width_right_;  // Every width_ds_ metres; empty = nominal
+    double width_ds_ = 1.0;
 
     double track_length_ = 0.0;
     double nominal_half_width_ = 1.5;
     bool is_closed_ = false;
     bool is_initialized_ = false;
-    bool has_local_widths_ = false;
+    int revision_ = 0;
 
     mutable size_t last_closest_idx_ = 0;
+    mutable bool located_ = false;  // Whether last_closest_idx_ comes from this centerline
 
     int findClosestSegment(double x, double y) const;
+    double wrap(double s) const;
+    double widthAt(const std::vector<double>& table, double s) const;
+    std::vector<double> measureWidth(const std::vector<Eigen::Vector2d>& cones, double side) const;
 };
 
 } // namespace mpc

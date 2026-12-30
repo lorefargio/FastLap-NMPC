@@ -1,155 +1,50 @@
-# Parameter Configuration & Tuning Guide
+# Parameters
 
-All operational parameters for the controller are centralized in [`config/mpc_params.yaml`](../config/mpc_params.yaml). This file serves as the **Single Source of Truth (SSOT)**: both the acados C code generator (`python_model/generate_c_code.py`) and the runtime ROS 2 node (`mpc_pacsim_node`) read directly from it.
+All of them live in [`config/mpc_params.yaml`](../config/mpc_params.yaml), with unit and meaning next to each value. This page says how to choose them; it does not repeat the values.
 
----
+`mpc_horizon` and `mpc_dt` shape the generated solver: run `scripts/dev.sh build` after changing them. Everything else is read when the node starts.
 
-## 1. Parameters Reference Table
+## Measured, not tuned
 
-| Parameter | Type | Current Race Value | Unit | Description |
-| :--- | :--- | :---: | :--- | :--- |
-| `use_sim_time` | bool | `true` | - | Synchronize with simulation clock (`/clock`) |
-| `control_rate` | double | `100.0` | Hz | Outer ROS 2 control loop frequency (10.0 ms budget) |
-| `mpc_dt` | double | `0.05` | s | OCP discretization time step ($N=30 \to 1.5\text{ s}$ horizon preview) |
-| `max_torque_per_wheel` | double | `100.0` | Nm | Maximum torque capacity per electric motor |
-| `outer_steering_ratio` | double | `0.23` | - | Kinematic ratio from steering wheel to road wheel angle |
-| `max_lateral_error` | double | `3.0` | m | Safety threshold for emergency braking shutdown |
-| `emergency_stop` | bool | `false` | - | Manual software emergency stop switch |
-| `stop_on_trajectory_complete` | bool | `false` | - | Stop vehicle upon completing the reference track |
-| `log_dir` | string | `"MPC_logs"` | - | Destination folder for CSV telemetry logs |
-| `centerline_topic` | string | `"/pacsim/track/centerline_smoothed"` | - | Input topic for smoothed spline centerline points |
-| `speed_limits_csv` | string | `""` | - | Optional CSV table for speed limits (empty = embedded lookup table) |
-| `default_track_width` | double | `3.0` | m | Nominal track corridor width |
-| `track_margin` | double | `0.80` | m | Safety clearance from cones (0.70m half-car + 0.10m buffer, unlocks ±0.70m corridor) |
-| `effective_mu` | double | `1.0` | - | Nominal tire-road friction coefficient |
-| `max_accel` | double | `4.8` | m/s² | Maximum longitudinal acceleration in OCP & powertrain |
-| `min_accel` | double | `-8.0` | m/s² | Maximum longitudinal service braking in OCP |
-| `a_brake` | double | `5.0` | m/s² | Deceleration rate for backward-pass preview braking profile |
-| `speed_scale` | double | `1.00` | - | Multiplier on empirical curvature speed limit curve (100% limit) |
-| `max_straight_speed` | double | `25.0` | m/s | Maximum velocity allowed on straightaways (90.0 km/h) |
-| `low_speed_threshold` | double | `6.0` | m/s | Speed below which low-speed traction gating is active |
-| `high_speed_threshold` | double | `12.0` | m/s | Speed above which full acceleration is unlocked |
-| `standing_launch_accel` | double | `4.8` | m/s² | Maximum forward acceleration allowed during standing launch |
-| `low_speed_max_accel` | double | `2.20` | m/s² | Progressive baseline acceleration on tight corner exits |
-| `corner_exit_steer_derate` | double | `0.55` | - | Proportional torque derating factor based on steering angle |
-| `max_accel_slew_rate` | double | `9.0` | m/s³ | Maximum longitudinal acceleration rise rate (rapid throttle pickup) |
-| `max_decel_slew_rate` | double | `25.0` | m/s³ | Maximum braking onset rate (instant emergency stopping power) |
-| `understeer_gradient` | double | `0.0008` | rad/(m/s²) | Dynamic tire slip feedforward angle compensation |
+| Parameters | Where they come from |
+|---|---|
+| Vehicle, outline, steering ratio | The car, or PACSim's `vehicleModel.yaml` |
+| `steering_delay`, `torque_delay` | Time from command to first response, on a step |
+| `yaw_time_constant`, `slip_per_lat_accel`, `understeer_gradient` | `scripts/identify_model.py` on a driving log |
+| `max_steering_angle`, `max_steering_rate` | The actuator |
 
----
+If the car oscillates or runs wide, look here first. No weight makes up for a wrong model: with the slip and the yaw lag missing, the best weights found still hit 17 cones.
 
-## 2. In-Depth Parameter Explanations & Physics
+Motors and hydraulic brake have their own file, `../min_laptime_actuators/config/actuators.yaml`, read by the allocator, by the controller and by the simulators. **None of those values has been measured yet.** What matters is that `brake_delay` and `brake_lag` are true, not that they are small: see [Roadmap](ROADMAP.md).
 
-### Category A: Loop Execution & Discretization
+## Choices: speed against safety
 
-#### `control_rate` (100.0 Hz) & `mpc_dt` (0.05 s)
-- The outer ROS 2 control loop operates at **100 Hz** (10.0 ms interval), while the acados prediction horizon uses $N=30$ stages with $\Delta t = 0.05\text{ s}$ (1.5 s total lookahead).
-- Running the outer loop at 100 Hz ensures sub-second disturbance rejection and smooth command streaming to the PACSim powertrain.
-- A 1.5 s preview horizon allows the vehicle to "see" up to 37.5 m ahead at 25 m/s (90 km/h), enabling optimal corner-entry trail braking and early apex targeting.
+| Parameter | Raise it to | It costs |
+|---|---|---|
+| `mu_lat` | Corner faster | Robustness: closer to the peak of the tyres, where the model stops being valid |
+| `mu_drive`, `mu_brake` | Accelerate or brake harder, also while cornering | On the real car, wheel spin and locking. PACSim does not show either |
+| `max_accel`, `min_accel` | The same, on straights | The same |
+| `safety_margin` | Stay further from the cones | A little time |
+| `exploration_grip`, `exploration_speed` | Faster first lap | Reserve while the track is still being discovered. How far the sensors see matters more |
+| `terminal_decel` | Brake later for what is beyond the horizon | Too high: the car reaches a corner it cannot take |
 
----
+`config/velocity_curvature_limits.csv` holds the skidpad speeds measured on PACSim that the first `mu_lat` came from. The controller does not read it.
 
-### Category B: Autonomous Racing Corridor & Cone Safety
+## Weights
 
-#### `track_margin` (0.80 m)
-- Formula Student tracks have nominal widths of 3.0 m ($w_l \approx 1.50\text{ m}, w_r \approx 1.50\text{ m}$).
-- The vehicle total width is $\approx 1.40\text{ m}$ (half-width 0.70 m).
-- Setting `track_margin = 0.80` reserves an active geometric safety cushion of 0.10 m between the outer tire edge and the cones.
-- This unlocks **±0.70 m of lateral freedom**, allowing the NMPC to autonomously widen entry angles, cut apexes, and run wide on exits without knocking down cones.
-- Telemetry across all three benchmark circuits confirms that with this setting, the minimum physical cone clearance is consistently **$\ge 0.75\text{ m}$**, yielding **0 cone strikes**.
+`w_progress` is the unit of measure: only ratios matter, so leave it at 1.
 
-#### Stage-Dependent Lateral Bounds (`setStageLateralBounds`)
-- At every horizon stage $k \in [1, N-1]$, the controller evaluates the local corridor bounds from the cubic splines fitted to the track cones:
+- `w_steering_rate`, `w_jerk`, `w_heading`: smoothness. Too low, nervous commands; too high, late turn-in.
+- `w_lateral`: pull towards the centerline. Nearly zero, or it fights the racing line.
+- `w_corridor`, `w_grip`, `w_speed`: price of violating a constraint. They must exceed what the violation earns in progress; beyond that they change little. `slack_*` in the telemetry shows the violations accepted.
 
-  $$
-  e_{y,\min,k} = -(w_{r,k} - d_{\mathrm{margin}}), \quad e_{y,\max,k} = w_{l,k} - d_{\mathrm{margin}}
-  $$
+## Procedure
 
-- In acados, these bounds are enforced as soft constraints with high quadratic penalties ($Z_l = 3000, Z_u = 3000$). This guarantees QP feasibility even during sharp evasive maneuvers while strictly repelling the car from cone limits.
+```bash
+scripts/dev.sh offline --track tune --set mu_lat=1.0,safety_margin=0.2     # one trial, seconds
+scripts/dev.sh tune --scenario "" "--grip 0.85" --vary mu_lat=0.8:1.1 safety_margin=0.15:0.35 --iters 40
+scripts/dev.sh robust --set mu_lat=1.0                                     # 10 tracks x 7 plants
+scripts/dev.sh battery my_label                                            # PACSim, the referee
+```
 
-#### `max_lateral_error` (3.0 m)
-- Safety supervisor limit. If vehicle tracking error exceeds 3.0 m due to localization loss or physical collision, the node commands immediate emergency zero-torque braking and safely halts.
-
----
-
-### Category C: Curvature Speed Profiling & Backward Pass
-
-#### `speed_scale` (1.00) & `max_straight_speed` (25.0 m/s)
-- The `SpeedGovernor` module queries empirical vehicle limit curves (`Velocità limite.xlsx`) to determine safe cornering velocities as a function of path curvature $\kappa$:
-
-  $$
-  v_{\mathrm{safe}}(\kappa) = \min\left(v_{\mathrm{straight}}, v_{\mathrm{empirical}}(\kappa_{\mathrm{eff}})\right) \cdot s_{\mathrm{scale}}
-  $$
-
-- **Corridor-Aware Effective Curvature**:
-
-  $$
-  \kappa_{\mathrm{eff}} = \frac{|\kappa|}{1.0 + |\kappa| \cdot W_{\mathrm{free}}}
-  $$
-
-  where $W_{\mathrm{free}} = \min(w_l, w_r) - d_{\mathrm{margin}}$. This accounts for the larger effective turning radius $R_{\mathrm{eff}} = R_{\mathrm{centerline}} + W_{\mathrm{free}}$ achievable by an out-in-out racing line.
-- Setting `speed_scale = 1.00` unlocks the vehicle's full empirical grip limit.
-
-#### `a_brake` (5.0 m/s²)
-- High-speed straights allow speeds up to 25.0 m/s (90 km/h), while hairpin apex speeds drop to $\approx 9.5\text{ m/s}$. Braking over this range requires $\approx 27\text{ m}$.
-- The `SpeedGovernor` performs a **backward-pass dynamic braking integration** over an extended preview lookahead of up to 65 m:
-
-  $$
-  v[i] = \min\left(v[i], \sqrt{v[i+1]^2 + 2 a_{\mathrm{brake}} \Delta s}\right)
-  $$
-
-- Setting `a_brake = 5.0 m/s²` initiates straight-line braking well before corner turn-in, preventing understeer push off the circuit.
-
----
-
-### Category D: Traction Control & Friction Circle Protection
-
-#### Kamm Friction Circle Grip Capping
-- To prevent snap oversteer / spinouts on corner exits when the car commands high throttle while tires are under heavy lateral cornering load, `mpc_pacsim_node` applies a real-time Kamm circle envelope:
-
-  $$
-  a_{\mathrm{lat}} \approx \frac{v^2}{L} \tan |\delta|
-  $$
-
-  $$
-  a_{\mathrm{lon,kamm}} = \sqrt{\max\left(0.4, (0.92 \mu g)^2 - a_{\mathrm{lat}}^2\right)}
-  $$
-
-  $$
-  a_{\mathrm{eff,max}} = \min\left(a_{\mathrm{eff,max}}, a_{\mathrm{lon,kamm}}\right)
-  $$
-
-- When cornering hard at 1.8 g, longitudinal acceleration is derated to safeguard lateral grip. As the steering straightens on corner exit, $a_{\mathrm{eff,max}} \to 4.8\text{ m/s}^2$, launching the car at full motor power.
-
-#### Dynamic Launch Governor (`standing_launch_accel = 4.8`, `low_speed_max_accel = 2.20`)
-- **Standing Start ($v < 1.0\text{ m/s}, |\delta| < 0.08\text{ rad}$)**: Commands full 4.8 m/s² launch drive, cutting standing start lap penalties to $< 0.9\text{ s}$.
-- **Hairpin Exit**: When navigating tight curves at low speed, acceleration smoothly blends according to steering angle:
-
-  $$
-  k_{\mathrm{traction}} = \min\left(1.0, \max\left(0.30, 1.0 - c_{\mathrm{derate}} \cdot \left(\frac{|\delta|}{\delta_{\max}}\right)^2\right)\right)
-  $$
-
-  where $c_{\mathrm{derate}} = 0.55$ (`corner_exit_steer_derate`). This completely eliminates yaw wobble and chatter on slow corner exits.
-
----
-
-### Category E: Actuator Dynamics & Slew Rate Limiting
-
-#### `max_accel_slew_rate` (9.0 m/s³) & `max_decel_slew_rate` (25.0 m/s³)
-- Slew rate filtering protects the electric motors, inverters, and tire contact patches from shock loads:
-
-  $$
-  a_{\mathrm{cmd},k} \in \left[a_{\mathrm{cmd},k-1} - r_{\mathrm{decel}} \cdot \Delta t, a_{\mathrm{cmd},k-1} + r_{\mathrm{accel}} \cdot \Delta t\right]
-  $$
-
-- Acceleration rises at up to 9.0 m/s³ for responsive torque build-up.
-- Deceleration is permitted up to 25.0 m/s³ to ensure rapid stopping response during emergency braking.
-
-#### `understeer_gradient` (0.0008 rad/(m/s²))
-- Compensates for tire cornering compliance and pneumatic trail at high lateral loads:
-
-  $$
-  \delta_{\mathrm{dyn}} = K_{\mathrm{us}} \cdot v^2 \cdot \kappa
-  $$
-
-- Blended in progressively when $v > 7.0\text{ m/s}$ and $|a_{\mathrm{lat}}| > 2.5\text{ m/s}^2$, preventing understeer push at the limits of adhesion.
+Always tune with the low-grip scenario too: on the nominal plant alone, the fastest set is the one with no reserve.

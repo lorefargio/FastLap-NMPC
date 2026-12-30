@@ -45,7 +45,7 @@ def generate_launch_description():
         description="MPC logger output directory"
     )
     default_mpc_params_path = os.path.join(
-        get_package_share_directory('etdv_mpc'), 'config', 'mpc_params.yaml'
+        get_package_share_directory('min_laptime_mpc'), 'config', 'mpc_params.yaml'
     )
     mpc_params_arg = DeclareLaunchArgument(
         "mpc_params",
@@ -137,33 +137,7 @@ def generate_launch_description():
         if mpc_params_path and os.path.isfile(mpc_params_path):
             parameters.append(mpc_params_path)
         else:
-            parameters.append({
-                'use_sim_time': True,
-                'control_rate': 100.0,
-                'mpc_dt': 0.05,
-                'max_torque_per_wheel': 100.0,
-                'outer_steering_ratio': 0.23,
-                'max_lateral_error': 3.0,
-                'emergency_stop': False,
-                'default_track_width': 3.0,
-                'track_margin': 0.80,
-                'effective_mu': 1.0,
-                'max_accel': 4.8,
-                'min_accel': -8.0,
-                'a_brake': 5.0,
-                'stop_on_trajectory_complete': False,
-                'speed_scale': 1.00,
-                'max_straight_speed': 25.0,
-                'speed_limits_csv': '',
-                'low_speed_threshold': 6.0,
-                'high_speed_threshold': 12.0,
-                'standing_launch_accel': 4.8,
-                'low_speed_max_accel': 2.20,
-                'corner_exit_steer_derate': 0.55,
-                'max_accel_slew_rate': 9.0,
-                'max_decel_slew_rate': 25.0,
-                'understeer_gradient': 0.0008,
-            })
+            raise RuntimeError(f"mpc_params file not found: '{mpc_params_path}'")
 
         overrides = {
             'use_sim_time': True,
@@ -176,7 +150,7 @@ def generate_launch_description():
         parameters.append(overrides)
 
         mpc_node = Node(
-            package='etdv_mpc',
+            package='min_laptime_mpc',
             executable='mpc_pacsim_node',
             name='mpc_controller',
             output='screen',

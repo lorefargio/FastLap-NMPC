@@ -1,183 +1,222 @@
-# FastLap NMPC: Autonomous Racing Model Predictive Contouring Control in Frenet Frame
+# min_laptime_mpc
 
-[![ROS 2](https://img.shields.io/badge/ROS%202-Humble-blue.svg)](https://docs.ros.org/en/humble/)
-[![C++](https://img.shields.io/badge/C%2B%2B-17-00599C.svg?logo=c%2B%2B)](https://en.cppreference.com/w/cpp/17)
-[![Python](https://img.shields.io/badge/Python-3.10-3776AB.svg?logo=python)](https://www.python.org/)
-[![acados](https://img.shields.io/badge/acados-SQP--RTI-brightgreen.svg)](https://docs.acados.org/)
-[![CasADi](https://img.shields.io/badge/CasADi-3.6+-orange.svg)](https://web.casadi.org/)
+**Model Predictive Contouring Control for a Formula Student Driverless car.** The controller receives the track as known so far and the state of the car, and decides 100 times per second how to steer, accelerate and brake. Nobody gives it a racing line or a speed profile: both come out of one optimization over the next 2 seconds, solved with [acados](https://docs.acados.org/).
 
-High-performance, real-time **Autonomous Racing Non-Linear Model Predictive Controller (MPCC)** designed for Formula Student autonomous vehicles in the **PACSim** simulation environment.
+The goal is the real car. [PACSim](https://github.com/PacSim/pacsim) is the test bench.
 
-Formulated in curvilinear **Frenet-Serret coordinates**, the controller optimizes vehicle trajectory and dynamics simultaneously: it naturally discovers and executes the **optimal racing line** (widening entries, clipping inside apexes, running wide on exits) within the safe boundary cones, while operating strictly at the limits of tire adhesion with sub-millisecond execution times.
+> **Status: simulation only.** Every result on this page comes from a simulator. Nothing has been tested on the real car yet, and several vehicle parameters are still assumptions.
 
----
+ROS 2 Humble · C++17 · Python 3.10 · CasADi 3.7.2 · acados (SQP-RTI, HPIPM)
 
-## 📑 Table of Contents
-- [Key Features](#key-features)
-- [Repository Structure](#repository-structure)
-- [Build & Run Workflow](#build--run-workflow)
-- [Parameters at a Glance](#parameters-at-a-glance)
-- [Visualization in Foxglove Studio](#visualization-in-foxglove-studio)
-- [Documentation Suite](#documentation-suite)
-- [Prerequisites & Dependencies](#prerequisites--dependencies)
+![Line and speed on FSI24](docs/images/fsi24_line_and_speed.png)
 
----
+*One PACSim run on FSI24 with the full chain (simulated perception up to 25 m, SLAM, planner, MPC): 34.1 s for the first lap, 25.9 s for the second, no cones hit.*
 
-## Key Features
+**Contents:** [The chain](#the-chain) · [How it works](#how-it-works) · [Results](#results) · [What you need](#what-you-need) · [Build and run](#build-and-run) · [Interfaces](#interfaces) · [Key parameters](#key-parameters) · [Known limits](#known-limits) · [Layout](#repository-layout) · [Documentation](#documentation)
 
-- **Autonomous Racing Line Emergence (MPCC)**: The controller is not constrained to follow the centerline. Driven by speed maximization ($w_v = 4.0$) and mild lateral centering ($q_{ey} = 0.08$), it naturally cuts apexes and exploits the full width of the cone corridor.
-- **Stage-Dependent Cone Corridor Bounds**: Cubic splines fitted to track cones determine the safe lateral corridor $e_y \in [-w_r(s_k) + d_{\mathrm{margin}}, w_l(s_k) - d_{\mathrm{margin}}]$ at each preview stage, guaranteeing 0 cone strikes.
-- **Kamm Friction Circle Grip Capping**: Protects against snap oversteer by capping longitudinal drive force during high-lateral-g cornering:
+## The chain
 
-  $$
-  a_{\mathrm{lon,kamm}} = \sqrt{\max\left(0.4, (0.92 \mu g)^2 - a_{\mathrm{lat}}^2\right)}
-  $$
-
-- **Curvature-Adaptive Speed Envelope & Backward Braking Pass**: Backward integration propagates deceleration from upcoming corners up to 65 m ahead, initiating stable straight-line braking before hairpin turns.
-- **Sub-Millisecond Execution (1.32 - 1.43 ms)**: Powered by `acados` Real-Time Iteration (SQP-RTI) with the HPIPM interior-point solver, using $< 15\%$ of the 10.0 ms (100 Hz) control period.
-- **Dynamic Launch Governor**: Energetic standing start launch (4.8 m/s²) on straights, smoothly derating on low-speed corner exits.
-- **Live Terminal Lap Logger & Exit Trap**: Automatically detects gate crossings and prints live lap time banners and post-run diagnostic scorecards.
-- **Single Source of Truth (SSOT)**: All constraints, speeds, margins, and weights are centralized in [`config/mpc_params.yaml`](config/mpc_params.yaml).
-
----
-
-## Repository Structure
-
-```
-etdv_mpc/
-├── CMakeLists.txt              # Release-optimized build script with acados linking
-├── package.xml                 # ROS 2 package metadata and dependencies
-├── config/
-│   ├── mpc_params.yaml         # Single Source of Truth (SSOT) parameter file
-│   └── velocity_curvature_limits.csv # Empirical vehicle cornering limit table
-├── python_model/
-│   ├── kinematic_frenet_model.py # Symbolic CasADi model definition in Frenet frame
-│   ├── generate_c_code.py      # Automated acados OCP generator (reads YAML directly)
-│   ├── test_mpc_solver.py      # Standalone Python solver verification script
-│   └── requirements.txt        # Python dependencies (acados_template, casadi, numpy)
-├── c_generated_code/           # Auto-generated high-performance C source files
-├── include/
-│   ├── mpc_pacsim_node.hpp     # Main ROS 2 controller node orchestrator
-│   ├── acados_mpc_solver.hpp   # C++ capsule wrapper for acados solver
-│   ├── frenet_track.hpp        # Cubic spline and Frenet coordinate transformations
-│   ├── speed_governor.hpp      # Speed profile generation and backward braking pass
-│   └── utils.hpp               # Foxglove visualizers, metrics, and telemetry logger
-├── src/
-│   ├── mpc_pacsim_node.cpp     # 100 Hz execution loop, TF lookup, parameter management
-│   ├── acados_mpc_solver.cpp   # RTI feedback execution and stage-wise parameter updates
-│   ├── frenet_track.cpp        # Continuous curvature spline and Frenet projections
-│   ├── speed_governor.cpp      # Speed profile generation and backward braking pass
-│   └── utils.cpp               # Marker generation and CSV telemetry implementation
-├── launch/
-│   └── mpc_pacsimlaunch.py     # Launch file for PACSim with controller
-├── docs/
-│   ├── THEORY.md               # Detailed mathematical modeling and MPCC derivation
-│   └── PARAMETERS.md           # Exhaustive parameter reference & tuning handbook
-└── scripts/
-    ├── analyze_multitrack.py   # Cross-track diagnostic & publication dashboard generator
-    ├── analyze_run.py          # Single-run diagnostic & parameter advisory engine
-    ├── densify_centerline.py   # Smooth geometric centerline generator from cones
-    ├── multi_track_sentinel.py # Universal multi-track 2-lap referee sentinel
-    ├── plot_mpc_telemetry.py   # Comparative telemetry visualizer (PID vs MPC)
-    ├── plot_mpc_timing.py      # Solver latency and execution loop time plotter
-    └── setup_acados.sh         # Helper installer for acados and Python environment
+```mermaid
+flowchart LR
+    P["Perception"] -->|"cones"| S["SLAM"]
+    P -->|"cones, colour"| T["cone_track_planner"]
+    S -->|"pose, cone map"| T
+    T -->|"TrackEstimate:<br/>centerline, left and right cones"| M["min_laptime_mpc<br/>(this repository)"]
+    S -->|"pose, speed, yaw rate"| M
+    M -->|"steering"| V["Car or PACSim"]
+    M -->|"planned force"| A["min_laptime_actuators"]
+    A -->|"rear motors, hydraulic brake"| V
 ```
 
----
+The centerline is only a coordinate axis, not a path to follow. On the first lap it grows as cones are seen, and the car always plans to be able to stop within the part it knows.
 
-## Build & Run Workflow
+The actuator layer is optional: by default (`actuators: false`) the node sends four ideal wheel torques straight to PACSim. The chain has been run with an EKF SLAM and with a graph SLAM, both in private repositories.
 
-### Step 1: Generate acados C Solver Code
-Before compiling the ROS 2 package, generate the C solver source code from the symbolic CasADi model (which reads configuration parameters directly from `config/mpc_params.yaml`):
+## How it works
+
+**Model in track coordinates.** The state is the distance `s` along the centerline, the lateral offset, the heading error, speed, steering angle, yaw rate and acceleration; the inputs are jerk and steering rate. The model is a kinematic single track with three corrections that can be read off a driving log: rear slip, understeer and yaw lag.
+
+**Progress as the objective.** The cost rewards the distance reached at the end of the horizon. The other terms are small and only keep the commands smooth. Curvature and track widths are functions of `s` inside the optimization, so the solver knows that braking makes it reach a corner later.
+
+**Corridor from the cones.** The free width is measured from the cones, perpendicular to the centerline, and checked at the front, the middle and the rear of the car's outline. In a corner the nose swings outwards, and that counts.
+
+**Two friction ellipses.** One for the whole car, with downforce and separate limits for traction and braking. One for the rear axle alone, with load transfer: braking unloads it, and beyond its limit the car spins even though the whole-car ellipse is still satisfied.
+
+**Excess yaw rate.** When the rear slides, the car turns more than its steering explains. That difference is measured and carried into the prediction; without it the solver would not see that the rear limit is already exceeded.
+
+**Delay compensation.** Before solving, the state is moved forward to the moment when the new steering command will take effect, using the commands already sent.
+
+**Terminal speed limit.** The solver cannot see the corner after the horizon. The speed at the last stage is limited so that the car can still brake for what follows; on a track that is still open the limit is zero at the last known point.
+
+**Safe stop.** An old state, repeated solver failures, leaving the track limits or the end of the known track lead to a controlled stop, still steering along the track as long as there is something to steer by. When no known cones are seen for a while, the allowed speed falls until they are back.
+
+All constraints are soft, with a high price, so the solver has a solution from any state. Each cycle does one SQP-RTI iteration. The full formulation, with equations, is in [docs/THEORY.md](docs/THEORY.md).
+
+## Results
+
+**PACSim, 10 tracks, 3 runs per track and per column, 2 laps per run: 60 runs out of 60 completed, 0 cones hit.** Lap times and cones come from PACSim's own report. Simulated car of 230 kg. Mean of the 3 runs, in seconds:
+
+| Track | Exact track and state<br/>lap 1 / lap 2 | Full chain, cones up to 25 m<br/>lap 1 / lap 2 |
+|---|---|---|
+| FSE23 | 19.97 / 19.68 | 22.84 / 19.65 |
+| FSG21 | 16.89 / 16.44 | 19.63 / 16.47 |
+| FSI24 | 26.62 / 25.72 | 34.12 / 25.89 |
+| FSG23 | 25.43 / 24.79 | 29.91 / 24.89 |
+| FSCZ24 | 22.19 / 21.75 | 26.89 / 21.79 |
+| FSE22 (control) | 14.90 / 14.69 | 16.82 / 14.76 |
+| FSG19 (control) | 20.98 / 20.33 | 26.51 / 20.35 |
+| FSO20 (control) | 29.21 / 28.33 | 35.40 / 28.41 |
+| FSS22_V1 (control) | 17.89 / 17.50 | 25.48 / 17.52 |
+| FSS22_V2 (control) | 11.95 / 11.66 | 13.26 / 11.75 |
+| **Sum** | **206.0 / 200.9** | **250.8 / 201.5** |
+
+- *Exact track and state*: whole map and true pose given, to judge the controller alone. *Full chain*: simulated perception, SLAM, planner and MPC; nothing is known in advance.
+- The *control* tracks were never used for tuning.
+- The first lap depends on how far the cones are seen: with 15 m instead of 25 m, same tracks and runs, its sum goes from 250.8 to 383.3 s, and that of the second laps from 201.5 to 202.8 s, again with 0 cones.
+
+| Other tests | Setup | Outcome |
+|---|---|---|
+| Grip 15% lower than the controller believes | PACSim with load transfer added, a different car, 10 tracks x 3 | 30 of 30 runs completed, 0 cones, second laps 208.9 s in total (207.6 s with nominal grip). Without the rear axle limit and the excess yaw rate: 12 of 30, 58 cones |
+| Faults: perception gaps, false cones, pose jumps and slips, frozen SLAM, missing cones | PACSim, full chain, cones up to 15 m, 5 tracks, 55 runs, version before the rear axle limit | No run left the track, 2 cones hit. The car stopped when the SLAM froze (5 of 5, as intended) and in 3 of 10 runs with one or two cones missing in a corner |
+| Computing time of a control cycle | PACSim, 10 tracks, one simulation at a time, development computer | 99th percentile of 3.3 ms or less on every track, for a period of 10 ms |
+
+More tests, earlier versions and failed attempts: [docs/ROADMAP.md](docs/ROADMAP.md) (in Italian).
+
+## What you need
+
+This package does not build on its own. It needs three sibling packages that are **not public at the moment**: `min_laptime_msgs`, `min_laptime_actuators` and `cone_track_planner`. It also needs PACSim, with the additions described below.
+
+**Without them** you can read the formulation and generate the solver as C code. With acados installed (we use commit `5554d3bc`):
 
 ```bash
-# Ensure acados environment variables are set
-export ACADOS_SOURCE_DIR="${ACADOS_SOURCE_DIR:-/opt/acados}"
-export LD_LIBRARY_PATH="${ACADOS_SOURCE_DIR}/lib:$LD_LIBRARY_PATH"
-
-# Run code generator
-cd python_model
-python3 generate_c_code.py
-cd ..
+python3 -m venv .venv && source .venv/bin/activate
+export ACADOS_SOURCE_DIR=/opt/acados LD_LIBRARY_PATH=/opt/acados/lib
+pip install -r python_model/requirements.txt -e $ACADOS_SOURCE_DIR/interfaces/acados_template
+python3 python_model/generate_mpcc.py      # writes c_generated_code/
 ```
-*This produces high-performance C files inside `c_generated_code/`.*
 
-### Step 2: Build the ROS 2 Package with Colcon
-From your ROS 2 workspace root:
+**With them**, the workspace looks like this. Paths are fixed in the scripts, so this repository must be cloned into a folder called `Min_laptime_MPC`:
+
+```
+<workspace>/                  mounted as /workspace in the container
+  Min_laptime_MPC/            this repository
+  min_laptime_msgs/
+  min_laptime_actuators/
+  cone_track_planner/
+  pacsim/
+  .venv_mpc/                  Python environment for the code generation
+```
+
+- **Container:** Ubuntu 22.04 with ROS 2 Humble and acados in `/opt/acados`. `scripts/dev.sh` finds the VS Code devcontainer of the workspace; for any other container set `ETDV_CONTAINER` to its name. [`scripts/setup_acados.sh`](scripts/setup_acados.sh) installs acados and the Python environment.
+- **PACSim:** ours publishes the centerline on `/pacsim/track/centerline_smoothed`. The runs use track files called `<track>_dense_centerline.yaml`, written by [`scripts/densify_centerline.py`](scripts/densify_centerline.py).
+
+## Build and run
+
+Everything goes through `scripts/dev.sh`, launched from the host:
 
 ```bash
-colcon build --packages-select etdv_mpc --cmake-args -DCMAKE_BUILD_TYPE=Release
-source install/setup.bash
+scripts/dev.sh build                                      # solver generation and colcon build
+scripts/dev.sh test                                       # unit tests
+scripts/dev.sh offline --track all                        # closed loop without ROS, 10 tracks in seconds
+scripts/dev.sh offline --track all --chain perception     # the car knows only the cones it has seen
+scripts/dev.sh offline --track FSG23 --grip 0.85          # a car that differs from the model
+scripts/dev.sh robust                                     # 10 tracks x 7 cases: grip, mass, delay, noise
+scripts/dev.sh sim --tracks FSE23 --laps 2 --label try1   # PACSim, results in ../test_results/try1
+scripts/dev.sh sim --tracks FSE23 --chain perception      # PACSim with simulated perception and our planner
+scripts/dev.sh sim --tracks FSE23 --actuators             # with rear motors and hydraulic brake
+scripts/dev.sh battery try2                               # PACSim, 10 tracks x 3
 ```
 
-### Step 3: Launch Controller with PACSim
-Start simulation and controller:
+`--chain slam` and `--chain graph_slam` run the full chain and need the corresponding private SLAM.
+
+To watch a run live, from a shell inside the container with the workspace sourced:
 
 ```bash
-# Default track (FSE23_dense_centerline.yaml)
-ros2 launch etdv_mpc mpc_pacsimlaunch.py
-
-# Or specify a custom track from pacsim tracks directory
-ros2 launch etdv_mpc mpc_pacsimlaunch.py track_name:=FSG21_dense_centerline.yaml
+ros2 launch min_laptime_mpc mpc_pacsimlaunch.py track_name:=FSG21_dense_centerline.yaml
 ```
 
-### Step 4: Telemetry & Performance Diagnostics (Optional)
-In a separate terminal, monitor gate passes and generate post-run performance reports:
+then open `ws://localhost:8765` in Foxglove. The node writes `mpc_telemetry.csv`, `mpc_timing.csv` and `mpc_main.log` into `log_dir`.
+
+## Interfaces
+
+Node `mpc_controller`, executable `mpc_pacsim_node`. Poses are in the `map` frame and refer to the centre of gravity, x forward, y left.
+
+**Inputs**
+
+| Topic | Type | When |
+|---|---|---|
+| `track_topic`, normally `/planner/track` | `min_laptime_msgs/TrackEstimate` | Track from the planner |
+| `/planner/cones_seen` | `std_msgs/Header` | With `track_topic`: time of the last scan with known cones |
+| `/pacsim/track/landmarks` | `pacsim/Track` | `track_topic` empty: true cones |
+| `centerline_topic`, default `/pacsim/track/centerline_smoothed` | `visualization_msgs/MarkerArray` | `track_topic` empty: true centerline |
+| `odometry_topic` | `nav_msgs/Odometry`, velocities in the car frame | State from a SLAM |
+| TF `map` → `car` and `/pacsim/velocity` | `geometry_msgs/TwistWithCovarianceStamped` | `odometry_topic` empty: true state |
+
+**Outputs**
+
+| Topic | Type | Content |
+|---|---|---|
+| `/pacsim/steering_setpoint` | `pacsim/StampedScalar` | Steering wheel angle [rad] |
+| `/pacsim/torques_max` | `pacsim/Wheels` | Four motor torques [Nm], with `actuators: false` |
+| `/mpc/drive_command` | `min_laptime_msgs/DriveCommand` | Force planned for the next 0.3 s or more [N], with `actuators: true` |
+| `/mpc/predicted_path`, `/mpc/predicted_spheres` | `visualization_msgs/Marker` | Predicted motion over the horizon, starting in green |
+| `/mpc/reference_path`, `/mpc/reference_spheres` | `visualization_msgs/Marker` | Centerline, in cyan |
+
+A stop can be requested while driving; it is final until the node is restarted:
 
 ```bash
-# Run universal multi-track lap sentinel
-python3 scripts/multi_track_sentinel.py --track FSG21 --laps 2 --timeout 120
-
-# Generate single-run diagnostic scorecard and telemetry plots
-python3 scripts/analyze_run.py --log-dir MPC_logs
+ros2 param set /mpc_controller emergency_stop true
 ```
 
----
+## Key parameters
 
-## Parameters at a Glance
+All values, with units, are in [`config/mpc_params.yaml`](config/mpc_params.yaml). These matter most:
 
-All parameters are centralized in [`config/mpc_params.yaml`](config/mpc_params.yaml):
+| Parameter | Value | Meaning |
+|---|---|---|
+| `mpc_horizon`, `mpc_dt` | 40, 0.05 s | Horizon of 2 s. The only two that need a new `dev.sh build` |
+| `mu_lat`, `mu_drive`, `mu_brake` | 1.05, 0.55, 0.75 | Usable grip of the car: lateral, traction, braking |
+| `mu_rear_lat`, `mu_rear_lon`, `cg_height` | 1.05, 1.0, 0.28 m | Limit of the rear axle and load transfer |
+| `safety_margin` | 0.25 m | Between the side of the car and the cones |
+| `max_straight_speed` | 25 m/s | Speed limit |
+| `exploration_grip`, `exploration_speed` | 0.8, 15 m/s | Share of grip and speed limit until the lap is closed |
+| `terminal_decel` | 4 m/s² | Braking assumed beyond the horizon |
+| `steering_delay`, `torque_delay` | 0.05, 0.02 s | From command to effect |
 
-| Parameter | Current Value | Unit | Description |
-| :--- | :---: | :--- | :--- |
-| `control_rate` | `100.0` | Hz | Outer control loop frequency (10.0 ms budget) |
-| `mpc_dt` | `0.05` | s | Horizon discretization step ($N=30 \to 1.5\mathrm{\ s}$ preview) |
-| `track_margin` | `0.80` | m | Clearance buffer from cone boundaries (unlocks ±0.70 m corridor) |
-| `speed_scale` | `1.00` | - | Empirical curvature limit multiplier (100% grip utilization) |
-| `max_straight_speed` | `25.0` | m/s | Top speed permitted on straightaways (90.0 km/h) |
-| `max_accel` | `4.8` | m/s² | Maximum longitudinal acceleration in OCP & powertrain |
-| `a_brake` | `5.0` | m/s² | Deceleration rate for backward-pass preview braking |
-| `standing_launch_accel` | `4.8` | m/s² | Straight-line acceleration from standstill |
-| `low_speed_max_accel` | `2.20` | m/s² | Corner-exit low-speed acceleration baseline |
-| `corner_exit_steer_derate` | `0.55` | - | Proportional torque attenuation with steering angle |
-| `max_accel_slew_rate` | `9.0` | m/s³ | Rapid throttle rise slew rate on straights |
-| `understeer_gradient` | `0.0008` | rad/(m/s²) | Dynamic tire slip angle compensation |
+Vehicle, delays and tyre behaviour are to be measured, not tuned: if the car oscillates, look at the model before the weights. How to choose each one: [docs/PARAMETERS.md](docs/PARAMETERS.md).
 
-👉 *For the complete reference and tuning guidelines, see the [Parameter Configuration & Tuning Guide](docs/PARAMETERS.md).*
+## Known limits
 
----
+- **Grip has to be measured.** Offline, with a car 20% less grippy than the controller believes, 7 tracks out of 10 are completed; at 25%, 4 out of 10. With 15% less grip, 10% more mass also costs 3 cones over the 10 tracks, and 20 ms of extra delay costs 2.
+- **PACSim is kinder than reality.** Its tyres have no longitudinal limit, so the ones in the controller are ours; it has no load transfer unless added; its simulated perception has about 2 cm of noise.
+- **Missing cones.** With one or more cones missing in a row, the car may stop at the end of the track it knows and not start again.
+- **Motors and brake.** Delays and limits of `min_laptime_actuators` are assumptions, not measurements.
+- **Not a safety system.** If the MPC process dies, only the actuator layer brakes, with the steering held: in simulation, from a fast straight, the car left the track in 5 runs out of 10. A real car needs an independent watchdog on the emergency brake.
+- **Tied to PACSim.** The node still uses PACSim messages. The controller class (`MpcController`) depends on neither ROS nor PACSim.
 
-## Visualization in Foxglove Studio
+What is missing for the real car, in order: [docs/VEHICLE.md](docs/VEHICLE.md) (in Italian).
 
-The controller publishes high-rate visualization markers:
-- `/mpc/predicted_path` (`visualization_msgs/Marker`): Cyan trajectory showing the optimal predicted path over the 1.5 s horizon.
-- `/mpc/predicted_spheres` (`visualization_msgs/Marker`): Spheres indicating the predicted vehicle poses at each horizon stage.
-- `/mpc/reference_path` (`visualization_msgs/Marker`): Continuous orange line of the spline-interpolated centerline.
-- `/mpc/reference_spheres` (`visualization_msgs/Marker`): Lookahead reference target points.
+## Repository layout
 
----
+```
+config/mpc_params.yaml     All parameters of the controller
+python_model/              CasADi model and generation of the acados solver
+include/, src/             Controller (no ROS), track, solver wrapper, logger, ROS node
+sim/                       Offline closed loop with PACSim's vehicle model
+test/                      Unit tests; loss of the pose against PACSim
+launch/                    Live run with Foxglove; headless run used by run_sim.py
+scripts/dev.sh             Entry point: build, test, simulate
+scripts/run_sim.py         PACSim runs judged by the official report
+scripts/                   Tuning, robustness, model identification, faults, plots
+docs/                      Formulation, parameters, results, path to the real car
+```
 
-## Documentation Suite
+`c_generated_code/` is written by `dev.sh build` and is not versioned.
 
-- 📖 **[Mathematical Theory & OCP Formulation](docs/THEORY.md)**: Mathematical derivation of the Frenet frame equations, emergent racing line proof, soft friction circle slacks, and SQP-RTI solver details.
-- ⚙️ **[Parameter Configuration & Tuning Guide](docs/PARAMETERS.md)**: Exhaustive breakdown of every parameter in `mpc_params.yaml`, physical units, and category-by-category tuning explanations.
+## Documentation
 
----
-
-## Prerequisites & Dependencies
-
-- **Ubuntu 22.04 LTS** (or Docker container)
-- **ROS 2 Humble Hawksbill**
-- **acados** (built with HPIPM and BLASFEO)
-- **CasADi** (v3.6+)
-- **Eigen3**, **tf2_ros**, **pacsim**
+- [Formulation](docs/THEORY.md): model, constraints, cost, from measurement to command
+- [Parameters](docs/PARAMETERS.md): where each value comes from and how to tune
+- [Results and open points](docs/ROADMAP.md) (Italian)
+- [Towards the real car](docs/VEHICLE.md): interfaces, missing pieces, track tests (Italian)
+- [Review of the first version](docs/REVIEW_2026-12.md) (Italian)
