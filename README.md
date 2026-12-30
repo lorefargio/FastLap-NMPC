@@ -17,7 +17,7 @@ ROS 2 Humble · C++17 · Python 3.10 · CasADi 3.7.2 · acados (SQP-RTI, HPIPM)
 ## The chain
 
 ```mermaid
-flowchart LR
+flowchart TB
     P["Perception"] -->|"cones"| S["SLAM"]
     P -->|"cones, colour"| T["cone_track_planner"]
     S -->|"pose, cone map"| T
