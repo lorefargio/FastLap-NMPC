@@ -12,13 +12,15 @@ front sensor as markers; they get the same gaps and the same false cones as the 
   jump    the map frame moves by value [m]: pose and landmarks together, as when a lap is closed
   slip    only the pose moves by value [m], for the duration: a wrong association, then recovered
   freeze  no more state from the SLAM
+  swap    a detection reports the colour of the other side with probability value
+  grey    no detection has a colour
 """
 import copy
 import math
 import random
 
 import rclpy
-from chains import FAULTY, alters_slam
+from chains import FAULTY, alters_cones, alters_slam
 from nav_msgs.msg import Odometry
 from pacsim.msg import Landmark, PerceptionDetections
 from rclpy.node import Node
@@ -37,10 +39,10 @@ class FaultInjector(Node):
         self.count, self.offset = 0, (0.0, 0.0)
         self.decisions = {}
         state, cones = self.declare_parameter("state_topic", "").value, self.declare_parameter("cones_topic", "").value
-        if self.declare_parameter("markers", False).value and kind in ("gap", "ghost"):
+        if self.declare_parameter("markers", False).value and alters_cones(kind):
             self.marker_pub = self.create_publisher(MarkerArray, "/faulty/livox_front/visualization", 5)
             self.create_subscription(MarkerArray, "/pacsim/perception/livox_front/visualization", self.on_markers, 5)
-        for s in SENSORS if kind in ("gap", "ghost") else ():
+        for s in SENSORS if kind in ("gap", "ghost", "swap", "grey") else ():
             pub = self.create_publisher(PerceptionDetections, f"/faulty/{s}/landmarks", 5)
             self.create_subscription(PerceptionDetections, f"/pacsim/perception/{s}/landmarks",
                                      lambda m, s=s, pub=pub: self.on_scan(m, s, pub), 5)
@@ -79,6 +81,17 @@ class FaultInjector(Node):
         return self.decisions[key]
 
     def on_scan(self, m, sensor, pub):
+        if self.kind in ("swap", "grey"):
+            for d in m.detections:
+                p = d.class_probabilities
+                blue, yellow = p[Landmark.CLASS_BLUE], p[Landmark.CLASS_YELLOW]
+                if self.kind == "grey":
+                    blue = yellow = 0.0
+                elif self.random.random() < self.value:
+                    blue, yellow = yellow, blue
+                p[Landmark.CLASS_BLUE], p[Landmark.CLASS_YELLOW] = blue, yellow
+            pub.publish(m)
+            return
         lost, ghost = self.decide(sensor, m.header.stamp)
         if lost:
             return

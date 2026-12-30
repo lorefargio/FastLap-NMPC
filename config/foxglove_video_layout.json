@@ -1,0 +1,235 @@
+{
+ "configById": {
+  "3D!track": {
+   "foxglovePanelTitle": "Track being discovered",
+   "followTf": "map",
+   "followMode": "follow-none",
+   "cameraState": {
+    "perspective": false,
+    "distance": 130,
+    "phi": 0,
+    "thetaOffset": 0,
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "targetOffset": [
+     0,
+     0,
+     0
+    ],
+    "targetOrientation": [
+     0,
+     0,
+     0,
+     1
+    ],
+    "fovy": 45,
+    "near": 0.5,
+    "far": 5000
+   },
+   "scene": {
+    "backgroundColor": "#15151a",
+    "transforms": {
+     "visible": false,
+     "showLabel": false
+    }
+   },
+   "transforms": {},
+   "topics": {
+    "/cones_estimate": {
+     "visible": true
+    },
+    "/ekf/map_cones": {
+     "visible": true
+    },
+    "/planner/cones": {
+     "visible": true
+    },
+    "/planner/visualization": {
+     "visible": true
+    },
+    "/mpc/predicted_path": {
+     "visible": true
+    },
+    "/robot_description": {
+     "visible": true
+    },
+    "/mpc/predicted_spheres": {
+     "visible": false
+    },
+    "/mpc/reference_path": {
+     "visible": false
+    },
+    "/mpc/reference_spheres": {
+     "visible": false
+    },
+    "/pacsim/track/visualization": {
+     "visible": false
+    },
+    "/car": {
+     "visible": true
+    }
+   },
+   "layers": {
+    "grid": {
+     "layerId": "foxglove.Grid",
+     "instanceId": "grid",
+     "label": "Grid",
+     "visible": true,
+     "frameId": "map",
+     "size": 200,
+     "divisions": 20,
+     "lineWidth": 1,
+     "color": "#80808030",
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "rotation": [
+      0,
+      0,
+      0
+     ],
+     "order": 1
+    }
+   },
+   "publish": {}
+  },
+  "Plot!speed": {
+   "foxglovePanelTitle": "Speed [m/s]",
+   "paths": [
+    {
+     "value": "/pacsim/velocity.twist.twist.linear.x",
+     "enabled": true,
+     "timestampMethod": "receiveTime",
+     "label": "speed"
+    }
+   ],
+   "showXAxisLabels": true,
+   "showYAxisLabels": true,
+   "showLegend": false,
+   "legendDisplay": "floating",
+   "isSynced": true,
+   "xAxisVal": "timestamp",
+   "sidebarDimension": 240,
+   "followingViewWidth": 30
+  },
+  "3D!chase": {
+   "foxglovePanelTitle": "Behind the car",
+   "followTf": "car",
+   "followMode": "follow-pose",
+   "cameraState": {
+    "perspective": true,
+    "distance": 14,
+    "phi": 68,
+    "thetaOffset": 90,
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "targetOffset": [
+     4,
+     0,
+     0
+    ],
+    "targetOrientation": [
+     0,
+     0,
+     0,
+     1
+    ],
+    "fovy": 50,
+    "near": 0.5,
+    "far": 5000
+   },
+   "scene": {
+    "backgroundColor": "#15151a",
+    "transforms": {
+     "visible": false,
+     "showLabel": false
+    }
+   },
+   "transforms": {},
+   "topics": {
+    "/cones_estimate": {
+     "visible": true
+    },
+    "/ekf/map_cones": {
+     "visible": true
+    },
+    "/planner/cones": {
+     "visible": true
+    },
+    "/planner/visualization": {
+     "visible": true
+    },
+    "/mpc/predicted_path": {
+     "visible": true
+    },
+    "/robot_description": {
+     "visible": true
+    },
+    "/mpc/predicted_spheres": {
+     "visible": false
+    },
+    "/mpc/reference_path": {
+     "visible": false
+    },
+    "/mpc/reference_spheres": {
+     "visible": false
+    },
+    "/pacsim/track/visualization": {
+     "visible": false
+    },
+    "/car": {
+     "visible": true
+    }
+   },
+   "layers": {
+    "grid": {
+     "layerId": "foxglove.Grid",
+     "instanceId": "grid",
+     "label": "Grid",
+     "visible": true,
+     "frameId": "map",
+     "size": 200,
+     "divisions": 20,
+     "lineWidth": 1,
+     "color": "#80808030",
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "rotation": [
+      0,
+      0,
+      0
+     ],
+     "order": 1
+    }
+   },
+   "publish": {}
+  }
+ },
+ "globalVariables": {},
+ "userNodes": {},
+ "playbackConfig": {
+  "speed": 1
+ },
+ "layout": {
+  "direction": "row",
+  "first": "3D!chase",
+  "second": {
+   "direction": "column",
+   "first": "3D!track",
+   "second": "Plot!speed",
+   "splitPercentage": 70
+  },
+  "splitPercentage": 62
+ }
+}

@@ -22,11 +22,13 @@ import gzip
 import json
 import math
 import os
+import random
 import re
 import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -51,6 +53,10 @@ FAULTS = {
     "missing_1": "missing:1",
     "missing_2": "missing:2",
 }
+# Not faults, so not in "all": how much the planner needs the colours. bad_colour also takes 3% of the cones,
+# others at every repetition, and gives them the class of the other side for good.
+COLOURS = {"no_colour": "grey:0:1e9:0:0", "bad_colour": "swap:0:1e9:0:0.2"}
+ALWAYS_WRONG = 0.03
 # Of motors, brake and MPC, with --actuators. Parameters of actuator_sim_node, or where the MPC process is killed.
 ACTUATOR_FAULTS = {
     "no_regen": "fault_start=15.0,fault_regen=false",
@@ -99,6 +105,19 @@ def without_cones(path, count, out_dir):
     return path
 
 
+def with_wrong_classes(path, share, seed, out_dir):
+    """Copy of a track where some cones have the class of the other side, but stay where they are."""
+    with open(path) as f:
+        data = yaml.load(f, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+    cones = data["track"]["left"] + data["track"]["right"]
+    for c in random.Random(seed).sample(cones, round(share * len(cones))):
+        c["class"] = {"blue": "yellow", "yellow": "blue"}.get(c["class"], c["class"])
+    path = os.path.join(out_dir, os.path.basename(path))
+    with open(path, "w") as f:
+        yaml.dump(data, f, Dumper=getattr(yaml, "CSafeDumper", yaml.SafeDumper))
+    return path
+
+
 def place_of_kill(cl, s, length, where):
     """Index of the centerline where the MPC dies: start of the straightest 40 m, or of the sharpest 12 m."""
     def turn(i, ahead):
@@ -112,7 +131,7 @@ def place_of_kill(cl, s, length, where):
     return min(step, key=lambda i: turn(i, 40.0)) if where == "straight" else max(step, key=lambda i: turn(i, 12.0))
 
 
-def worker(track, laps, out_dir, controller, params, wall_timeout, chain, fault, with_actuators, trace_planner, shadow, max_range):
+def worker(track, laps, out_dir, controller, params, wall_timeout, chain, fault, with_actuators, trace_planner, shadow, max_range, foxglove, bag):
     import rclpy
     from rclpy.node import Node
     from rclpy.qos import QoSProfile
@@ -131,7 +150,9 @@ def worker(track, laps, out_dir, controller, params, wall_timeout, chain, fault,
     length = s[-1] + math.dist(cl[-1], cl[0])
 
     os.makedirs(out_dir, exist_ok=True)
-    spec, track_path = FAULTS.get(fault, fault), track_file(track)
+    spec, track_path = {**FAULTS, **COLOURS}.get(fault, fault), track_file(track)
+    if fault == "bad_colour":
+        track_path = with_wrong_classes(track_path, ALWAYS_WRONG, os.path.basename(out_dir), out_dir)  # repN
     if spec.startswith("missing"):
         track_path, spec = without_cones(track_path, int(spec.split(":")[1]), out_dir), ""
     cmd = ["ros2", "launch", "min_laptime_mpc", "benchmark.launch.py", f"controller:={controller}",
@@ -152,6 +173,8 @@ def worker(track, laps, out_dir, controller, params, wall_timeout, chain, fault,
         cmd.append("trace_planner:=true")
     if shadow:
         cmd.append("shadow:=true")
+    if foxglove:
+        cmd.append("foxglove:=true")
     if max_range:
         cmd.append(f"max_range:={max_range}")
     if params:
@@ -159,6 +182,13 @@ def worker(track, laps, out_dir, controller, params, wall_timeout, chain, fault,
     log = open(os.path.join(out_dir, "stdout.log"), "w")
     # New session: cleanup signals only this run's process group.
     proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+
+    if bag:
+        from foxglove_bag import RECORDED
+        raw = os.path.join(out_dir, "bag")
+        shutil.rmtree(raw, ignore_errors=True)
+        recorder = subprocess.Popen(["ros2", "bag", "record", "-o", raw, *RECORDED], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    start_new_session=True)
 
     rclpy.init()
     node = Node("run_sim_referee")
@@ -272,6 +302,12 @@ def worker(track, laps, out_dir, controller, params, wall_timeout, chain, fault,
             break
         except subprocess.TimeoutExpired:
             continue
+    if bag:
+        os.killpg(recorder.pid, signal.SIGINT)
+        recorder.wait(timeout=30)
+        subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "foxglove_bag.py"),
+                        raw, os.path.join(out_dir, f"{track}.db3")] + ["--grey"] * (fault == "no_colour"), check=True)
+        shutil.rmtree(raw)
     log.close()
     for f in recorded:
         f.close()
@@ -443,11 +479,13 @@ def main():
     ap.add_argument("--chain", choices=CHAINS, default="truth",
                     help="where the MPC gets track and state from, see launch/benchmark.launch.py")
     ap.add_argument("--fault", nargs="+", default=[""], 
-                    help=f"with a chain: all, or {', '.join(FAULTS)}; with --actuators: actuators, or {', '.join(ACTUATOR_FAULTS)}".replace("%", "%%"))
+                    help=f"with a chain: all, or {', '.join([*FAULTS, *COLOURS])}; with --actuators: actuators, or {', '.join(ACTUATOR_FAULTS)}".replace("%", "%%"))
     ap.add_argument("--actuators", action="store_true", help="rear motors and hydraulic brake instead of four ideal torques")
     ap.add_argument("--shadow", action="store_true", help="with a chain: it runs and is recorded, the MPC drives on exact data")
     ap.add_argument("--max-range", type=float, default=0.0, help="with a SLAM: farthest detection the planner uses [m], default 15")
     ap.add_argument("--trace-planner", action="store_true", help="record the input of the planner, for build/cone_track_planner/replay_planner")
+    ap.add_argument("--foxglove", action="store_true", help="show the runs live, one at a time: open dev.sh foxglove in another terminal")
+    ap.add_argument("--bag", action="store_true", help="save <track>.db3 in the folder of the run, to replay in Foxglove")
     ap.add_argument("--params", default="", help="alternative mpc_params.yaml")
     ap.add_argument("--label", default=time.strftime("run_%Y%m%d_%H%M%S"))
     ap.add_argument("--worker", help=argparse.SUPPRESS)
@@ -455,7 +493,7 @@ def main():
 
     timeout = 45.0 + 60.0 * a.laps
     if a.worker:
-        worker(a.tracks[0], a.laps, a.worker, a.controller, a.params, timeout, a.chain, a.fault[0], a.actuators, a.trace_planner, a.shadow, a.max_range)
+        worker(a.tracks[0], a.laps, a.worker, a.controller, a.params, timeout, a.chain, a.fault[0], a.actuators, a.trace_planner, a.shadow, a.max_range, a.foxglove, a.bag)
         return 0
 
     tracks = [t for name in a.tracks for t in GROUPS.get(name, [name])]
@@ -473,6 +511,8 @@ def main():
         ap.error("faults act on the chain: choose --chain perception, slam or graph_slam")
     todo = [(t, r, x) for x in faults for r in range(1, a.reps + 1) for t in tracks]
 
+    on_air = threading.Lock()  # The bridge has one port: with several runs at once, one of them has it
+
     def run(job):
         i, (t, rep, fault) = job
         out = os.path.join(root, fault, t, f"rep{rep}")
@@ -480,7 +520,12 @@ def main():
         env = dict(os.environ, ROS_DOMAIN_ID=str(10 + i % 80), ROS_LOCALHOST_ONLY="1")
         cmd = [sys.executable, os.path.abspath(__file__), "--worker", out, "--tracks", t, "--laps", str(a.laps),
                "--controller", a.controller, "--chain", a.chain, "--params", a.params, "--fault", fault] + ["--actuators"] * a.actuators + ["--trace-planner"] * a.trace_planner + ["--shadow"] * a.shadow + ["--max-range", str(a.max_range)]
-        p = subprocess.run(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        shown = a.foxglove and on_air.acquire(blocking=False)
+        try:
+            p = subprocess.run(cmd + ["--foxglove"] * shown + ["--bag"] * a.bag, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        finally:
+            if shown:
+                on_air.release()
         try:
             with open(os.path.join(out, "result.json")) as f:
                 res = json.load(f)

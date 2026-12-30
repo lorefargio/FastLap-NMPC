@@ -26,6 +26,8 @@ struct PerceptionOptions {
     double misses = 1.0;   // Scale of the probability of missing a cone
     double ghosts = 0.0;   // False detections per scan
     double colours = 1.0;  // 0: no colour information at all
+    double colour_swap = 0.0;   // Chance that a detection reports the colour of the other side
+    double colour_wrong = 0.0;  // Share of the cones that always look like the other side
 };
 
 struct Scan {
@@ -36,7 +38,7 @@ struct Scan {
 
 class PerceptionModel {
 public:
-    PerceptionModel(const std::string& yaml, const PerceptionOptions& opt) : opt_(opt), rng_(opt.seed) {
+    PerceptionModel(const std::string& yaml, const PerceptionOptions& opt) : opt_(opt), rng_(opt.seed), colour_rng_(opt.seed + 1000) {
         for (const auto& item : YAML::LoadFile(yaml)["perception_sensors"]) {
             const YAML::Node n = item["sensor"].IsMap() ? item["sensor"] : item;
             if (!n["enabled"].as<bool>()) continue;
@@ -112,7 +114,9 @@ private:
             d.p_yellow = p_yellow;
             out.detections.push_back(d);
         };
-        for (const TrueCone& c : cones) {
+        while (doubt_.size() < cones.size()) doubt_.push_back(u(colour_rng_));
+        for (size_t i = 0; i < cones.size(); ++i) {
+            const TrueCone& c = cones[i];
             const Eigen::Vector2d p = sensor.toLocal(car.toLocal(c.position));
             const double range = p.norm(), angle = std::atan2(p.y(), p.x());
             if (range < s.min_range || range > s.max_range || std::abs(angle) > s.view.half_angle) continue;
@@ -129,6 +133,7 @@ private:
                     else if (!correct && x < p_right + 2.0 * p_other) yellow = p_right;
                 } else if (correct || swapped) ((c.colour > 0) == correct ? blue : yellow) = p_right;
             }
+            if (c.colour != 0 && (doubt_[i] < opt_.colour_wrong) != (u(colour_rng_) < opt_.colour_swap)) std::swap(blue, yellow);
             report(range, angle, opt_.colours * blue, opt_.colours * yellow);
         }
         std::poisson_distribution<int> ghosts(opt_.ghosts);
@@ -139,6 +144,8 @@ private:
 
     PerceptionOptions opt_;
     std::mt19937 rng_;
+    std::mt19937 colour_rng_;    // Apart, so that detections are the same whatever happens to the colours
+    std::vector<double> doubt_;  // Per cone: below colour_wrong, always taken for the other side
     std::vector<Sensor> sensors_;
     std::deque<Scan> queue_;
 };

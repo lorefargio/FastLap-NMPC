@@ -83,12 +83,12 @@ visualization_msgs::msg::Marker createPredictedPathMarker(
     marker.type = visualization_msgs::msg::Marker::LINE_STRIP;
     marker.action = visualization_msgs::msg::Marker::ADD;
 
-    marker.scale.x = 0.15;
-    // Bright green for predicted MPC horizon
+    marker.scale.x = 0.3;
+    // Magenta: no other line has it
     marker.color.a = 1.0;
-    marker.color.r = 0.2;
-    marker.color.g = 1.0;
-    marker.color.b = 0.2;
+    marker.color.r = 1.0;
+    marker.color.g = 0.1;
+    marker.color.b = 0.7;
 
     marker.points.reserve(xs.size());
     for (size_t i = 0; i < xs.size() && i < ys.size(); ++i) {

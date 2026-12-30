@@ -537,6 +537,8 @@ int main(int argc, char** argv) {
         else if (key == "--gap-start") opt.gap_start = std::stod(val);
         else if (key == "--ghosts") opt.perception.ghosts = std::stod(val);
         else if (key == "--colours") opt.perception.colours = std::stod(val);
+        else if (key == "--colour-swap") opt.perception.colour_swap = std::stod(val);
+        else if (key == "--colour-wrong") opt.perception.colour_wrong = std::stod(val);
         else if (key == "--actuators") opt.actuators = val != "0";
         else if (key == "--aware") opt.aware = val != "0";
         else if (key == "--brake-gain") opt.act_truth.brake_gain = std::stod(val);

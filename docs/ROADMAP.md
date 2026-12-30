@@ -108,7 +108,7 @@ Catena con SLAM, 5 piste di taratura, `scripts/dev.sh faults`. **Nessuna uscita 
 
 Difetti trovati da queste prove e corretti:
 - **Arresto a sterzo fermo.** Perdendo lo stato in velocità l'auto usciva. Ora frena seguendo la pista con la posa prevista: offline gli arresti che toccano coni passano da 42 a 18 su 80.
-- **Scorciatoie del planner.** Univa due tratti vicini, scavalcando più coni mancanti o usando coni di destra come coni di sinistra. Ora un buco oltre 9 m chiude la pista nota, e un cono di colore certo non cambia lato.
+- **Scorciatoie del planner.** Univa due tratti vicini, scavalcando più coni mancanti o usando coni di destra come coni di sinistra. Ora un buco oltre 9 m chiude la pista nota, e un cono di colore certo non cambia lato (poi diventato un costo: [Quanto serve il colore dei coni](#quanto-serve-il-colore-dei-coni)).
 - **Velocità piena senza vedere coni.** Con la percezione assente per 2 s prendeva un cono in 3 run su 15. Ora dopo 0,5 s la velocità ammessa scende di 6 m/s al secondo; quelle interruzioni costano 2-5 s al giro 2.
 - **Auto che non ripartiva.** Da ferma l'MPC ricordava l'ultima frenata e rimandava sempre la partenza.
 
@@ -153,6 +153,30 @@ Nella validazione degli attuatori una run su 30 (FSS22_V1, giro 1) si era fermat
 | Offline, 12 condizioni x 40 run | - | 0 coni |
 
 Offline, quando i coni mancano davvero, l'auto si ferma ancora: con uno completa 29 run su 40, con due di fila 13. Ciclo MPC, una simulazione alla volta: p99 1,9 ms, massimo 6,5 ms, nessun ciclo oltre 10 ms. Il simulatore offline ora scambia anche il colore dei coni del cronometraggio, come PACSim.
+
+## Quanto serve il colore dei coni
+
+Non è deciso se l'auto vera avrà il colore dei coni, quindi il planner è stato provato in tre casi: colore come in PACSim, assente, spesso sbagliato (20% di scambi casuali più 3% di coni sempre sbagliati: ipotesi, non misure). **Il colore non serve, purché quello sbagliato non sia vincolante.** Tabelle complete e limiti nel README di `cone_track_planner`.
+
+PACSim, catena completa, coni fino a 25 m, 10 piste x 3. Run chiuse / coni toccati:
+
+| Colore | Prima | Ora | Somma giri 1 / 2 ora |
+|---|---|---|---|
+| Come in PACSim | 35 su 35 / 0 | 30 su 30 / 0 | 251,0 / 201,6 s |
+| Assente | 28 su 30 / 6 | 30 su 30 / 0 | 250,3 / 201,8 s |
+| Spesso sbagliato | 16 su 30 / 44 | 29 su 30 / 1 | 252,6 / 201,6 s |
+
+Una run senza colore (FSE22) era `HOST_OVERLOAD`: conta la ripetizione, anch'essa a 0 coni. L'unica fallita è su FSS22_V1.
+
+| Causa | Correzione |
+|---|---|
+| Senza colore il giro si chiudeva tra due tratti vicini: 138 m invece di 237 su FSE23 | Il giro non si chiude se lascia fuori almeno 10 m di pista già riconosciuta |
+| Un giro chiuso sbagliato poteva sostituire quello giusto | Una nuova versione che perde più di 3 coni ancora in mappa viene rifiutata |
+| Un cono di colore sempre sbagliato sbarrava la strada: era vietato metterlo sull'altro lato | Il colore certo costa (`w_sure`), non vieta |
+
+- **Guasti** (`dev.sh faults`, 40 run): come prima delle correzioni. 1 cono con due coni mancanti, nessuna uscita.
+- **Compromesso:** con il colore e due coni mancanti, una run offline su 100 (FSE23) ora tocca 2 coni prima di fermarsi; prima si fermava senza toccarli.
+- **Strumenti:** `dev.sh colours` (offline), `--fault no_colour bad_colour` (PACSim).
 
 ## Livello attuatori: motori posteriori e freno idraulico
 

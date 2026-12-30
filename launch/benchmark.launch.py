@@ -33,7 +33,7 @@ from launch_ros.actions import Node
 import yaml
 
 sys.path.insert(0, os.path.join(get_package_share_directory("min_laptime_mpc"), "scripts"))
-from chains import CHAINS, SLAM, alters_slam, slam_topics  # noqa: E402
+from chains import CHAINS, SLAM, alters_cones, alters_slam, slam_topics  # noqa: E402
 
 
 def pacsim(name, folder):
@@ -99,7 +99,7 @@ def setup(context):
             if not moved:
                 planner_sources["detection_topics"] = [f"/faulty/{s}/landmarks" for s in sensors]
                 remap = [("/pacsim/perception/livox_front/landmarks", "/faulty/livox_front/landmarks")]
-                graph_input = {"topic_cones": "/faulty/livox_front/visualization"}
+                graph_input = {"topic_cones": "/faulty/livox_front/visualization"} if alters_cones(fault) else {}
             extra.append(ExecuteProcess(
                 cmd=["python3", os.path.join(get_package_share_directory("min_laptime_mpc"), "scripts", "fault_injector.py"),
                      "--ros-args", "-p", "use_sim_time:=true", "-p", f"fault:={fault}",
@@ -144,7 +144,11 @@ def setup(context):
                     parameters=[get("mpc_params"), {"use_sim_time": True, "log_dir": log_dir}, mpc_sources])
     if get("foxglove") == "true":
         extra.append(IncludeLaunchDescription(AnyLaunchDescriptionSource(os.path.join(
-            get_package_share_directory("foxglove_bridge"), "launch", "foxglove_bridge_launch.xml"))))
+            get_package_share_directory("foxglove_bridge"), "launch", "foxglove_bridge_launch.xml")),
+            # Only what foxglove_layout.json shows, and only to look: the run must not depend on who is watching
+            launch_arguments={"address": "127.0.0.1", "port": "8765", "sysinfo": "false", "capabilities": "[connectionGraph,assets]",
+                              "topic_whitelist": "['/tf', '/tf_static', '/robot_description', '/clock', '/pose_estimate', '/cones_estimate', "
+                                                 "'/ekf/.*', '/planner/.*', '/mpc/.*', '/pacsim/track/visualization', '/pacsim/velocity']"}.items()))
         model = pacsim("separate_model.xacro", "urdf")  # Drawn at the true pose, next to what the SLAM believes
         extra.append(Node(package="robot_state_publisher", executable="robot_state_publisher", name="robot_state_publisher",
                           parameters=[{"use_sim_time": True, "publish_frequency": 50.0,

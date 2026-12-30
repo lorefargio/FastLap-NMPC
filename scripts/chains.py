@@ -16,6 +16,11 @@ def alters_slam(fault):
     return fault.split(":")[0] in ("jump", "slip", "freeze")
 
 
+def alters_cones(fault):
+    """True if the fault adds or removes detections: the graph SLAM must miss the same ones."""
+    return fault.split(":")[0] in ("gap", "ghost")
+
+
 def slam_topics(chain, fault=""):
     """Topics planner and MPC listen to."""
     return FAULTY if alters_slam(fault) else SLAM[chain]

@@ -9,10 +9,12 @@
 #   dev.sh test                    gtest unit tests
 #   dev.sh offline [args]          closed-loop simulation without ROS
 #   dev.sh robust [args]           offline, 10 tracks x 7 plants that differ from the model
+#   dev.sh colours [args]          offline, planner with, without and with wrong cone colours
 #   dev.sh tune [tune.py args]     parameter search on the offline simulator
 #   dev.sh sim [run_sim.py args]   PACSim runs, e.g. --tracks FSE23 --laps 2
 #   dev.sh battery <label>         10 tracks x 3 repetitions, 5 at a time
 #   dev.sh faults <label> [chain]  full chain (slam | graph_slam), 5 tracks, everything that can go wrong
+#   dev.sh foxglove                ws://localhost:8766 shows the run started with sim --foxglove; layout in config/foxglove_layout.json
 #   dev.sh exec <command>          any command, with ROS and acados set up
 set -euo pipefail
 
@@ -77,12 +79,14 @@ case "$cmd" in
     offline) in_container install/min_laptime_mpc/lib/min_laptime_mpc/closed_loop_sim "$@" ;;
     tune)    in_container python3 Min_laptime_MPC/scripts/tune.py "$@" ;;
     robust)  in_container python3 Min_laptime_MPC/scripts/robustness.py "$@" ;;
+    colours) in_container python3 Min_laptime_MPC/scripts/colours.py "$@" ;;
     sim)     in_container python3 Min_laptime_MPC/scripts/run_sim.py "$@" ;;
     battery) in_container python3 Min_laptime_MPC/scripts/run_sim.py --tracks all --laps 2 --reps 3 --jobs 5 --label "${1:?label}" ;;
     faults)  in_container python3 Min_laptime_MPC/scripts/run_sim.py --tracks tune --laps 2 --fault all --label "${1:?label}" \
                  --chain "${2:-slam}" --jobs "$([ "${2:-slam}" = graph_slam ] && echo 2 || echo 3)" ;;  # The graph SLAM needs more memory
+    foxglove) exec python3 "$PKG_DIR/scripts/foxglove_tunnel.py" "$CONTAINER" "$@" ;;
     exec)    in_container "$@" ;;
-    *)       sed -n '2,17p' "$0"; exit 1 ;;
+    *)       sed -n '2,19p' "$0"; exit 1 ;;
 esac
 exit
 }

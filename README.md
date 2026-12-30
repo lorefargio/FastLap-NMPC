@@ -124,6 +124,8 @@ scripts/dev.sh robust                                     # 10 tracks x 7 cases:
 scripts/dev.sh sim --tracks FSE23 --laps 2 --label try1   # PACSim, results in ../test_results/try1
 scripts/dev.sh sim --tracks FSE23 --chain perception      # PACSim with simulated perception and our planner
 scripts/dev.sh sim --tracks FSE23 --actuators             # with rear motors and hydraulic brake
+scripts/dev.sh foxglove                                   # in another terminal: ws://localhost:8766 shows runs started with sim --foxglove
+scripts/dev.sh sim --tracks FSE23 --chain perception --bag  # saves FSE23.db3, to replay in Foxglove with config/foxglove_video_layout.json
 scripts/dev.sh battery try2                               # PACSim, 10 tracks x 3
 ```
 
